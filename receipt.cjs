@@ -1,4 +1,5 @@
 // Reconstruct the payout from the two chains. This also works after a relayer restart.
+const { confirmsRound } = require('./rounds.cjs');
 const { hexlify } = require('ethers');
 
 async function findSettlement(cfg, source, escrow) {
@@ -43,22 +44,22 @@ async function findSettlement(cfg, source, escrow) {
   }
 }
 
-async function payoutReceipt({ config, source, contract, provider, ledger }, deploymentHash) {
+async function payoutReceipt({ config, source, contract, provider, ledger, roundId }, openingHash) {
   const escrow = await ledger.state();
   if (escrow?.status !== 'SETTLED') throw Error('Awaiting committed Canopy payout.');
   const finalizedBlock = hexlify(Buffer.from(escrow.finalizedBlock, 'base64'));
   const winner = hexlify(Buffer.from(escrow.winner, 'base64'));
   const [deployment, block, settlement] = await Promise.all([
-    provider.getTransactionReceipt(deploymentHash), provider.getBlock(finalizedBlock),
+    provider.getTransactionReceipt(openingHash), provider.getBlock(finalizedBlock),
     findSettlement(config, source, escrow),
   ]);
-  if (!deployment || !block || !deployment.contractAddress ||
-      deployment.contractAddress.toLowerCase() !== (await contract.getAddress()).toLowerCase()) {
-    throw Error('Could not verify the deployment and finalized result block.');
+  const address = await contract.getAddress();
+  const validOpening = roundId ? confirmsRound(contract, roundId, deployment)
+    : deployment?.contractAddress?.toLowerCase() === address.toLowerCase();
+  if (!validOpening || !block || deployment.blockNumber > block.number) {
+    throw Error('Could not verify the round opening and finalized result block.');
   }
-  // The single Result event may have been published by anyone. Read the indexed log
-  // up through the exact finalized block attested by the Canopy transaction.
-  const filter = contract.filters.Result(winner);
+  const filter = roundId ? contract.filters.Result(roundId, winner) : contract.filters.Result(winner);
   for (let end = block.number; end >= deployment.blockNumber;) {
     const start = Math.max(end - 1999, deployment.blockNumber);
     const events = await contract.queryFilter(filter, start, end);
@@ -67,7 +68,8 @@ async function payoutReceipt({ config, source, contract, provider, ledger }, dep
       const stake = BigInt(escrow.terms.stake);
       return {
         evmChainId: String((await provider.getNetwork()).chainId),
-        auction: await contract.getAddress(), deploymentHash, winnerPublicationHash: event.transactionHash,
+        auction: address, ...(roundId ? { roundId, creationHash: openingHash } : { deploymentHash: openingHash }),
+        winnerPublicationHash: event.transactionHash,
         publicationBlock: event.blockNumber, finalizedBlock, finalizedBlockNumber: block.number,
         potMicroCNPY: String(2n * stake), canopy: settlement,
       };

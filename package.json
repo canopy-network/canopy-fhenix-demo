@@ -7,7 +7,8 @@
     "auction": "node auction.cjs",
     "web": "hardhat compile && node web/build.cjs && node web/server.cjs",
     "setup": "python3 setup.py",
-    "canopy": "python3 web/canopy.py"
+    "canopy": "python3 web/canopy.py",
+    "deploy:shared": "npm run compile && node scripts/deploy-shared.cjs"
   },
   "dependencies": {
     "@cofhe/sdk": "1.0.1",

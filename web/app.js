@@ -42,8 +42,8 @@ async function transaction(action, payload, progress) {
   try {
     await api(action, await payload());
     $('message').textContent =
-      action === 'deploy'
-        ? 'Deployment broadcast. Waiting for public testnet finality.'
+      action === 'create'
+        ? 'Round creation broadcast. Waiting for public testnet finality.'
         : 'Transaction confirmed.';
   } catch (err) {
     $('message').textContent = err.message;
@@ -78,7 +78,7 @@ function scoreForm(slot, s) {
         const encrypted = await encryptBid(input.value, s.players[slot], s.contract);
         input.value = '';
         $('message').textContent = 'Submitting ciphertext to Arbitrum Sepolia…';
-        return { slot, contract: s.contract, ...encrypted };
+        return { slot, contract: s.contract, roundId: s.roundId, ...encrypted };
       },
       'Encrypting in this browser and requesting a verifier signature…',
     );
@@ -90,6 +90,7 @@ function control(s) {
   const done = ['SETTLED', 'REFUNDED', 'EXPIRED', 'FAILED'].includes(s.status);
   const key = [
     s.contract,
+    s.roundId,
     s.funded,
     s.status,
     s.deposits,
@@ -117,8 +118,8 @@ function control(s) {
     else if (s.status === 'FAILED')
       describe(
         'Reverted',
-        'Deployment failed',
-        'The EVM rejected the deployment. The receipt contains the transaction details.',
+        'Round opening failed',
+        'The EVM did not confirm the round opening. The receipt contains the transaction details.',
       );
     else if (done)
       describe(
@@ -129,13 +130,13 @@ function control(s) {
     else
       describe(
         'Ready',
-        'Open a live round',
-        'Deploy a fresh auction on Arbitrum Sepolia. The relayer opens its matching Canopy escrow after EVM finality, which can take several minutes.',
+        'Create a live round',
+        'Your local gas wallet opens a round on the shared Arbitrum Sepolia contract. Its unique round ID links both bids to your Canopy escrow.',
       );
     if (s.funded)
       controls.append(
-        button(done ? 'Start another round' : 'Deploy auction', () =>
-          transaction('deploy', () => ({}), 'Signing the testnet deployment…'),
+        button(done ? 'Create another round' : 'Create round', () =>
+          transaction('create', () => ({ previousRound: s.roundId || s.contract }), 'Signing the round creation…'),
         ),
       );
     if (s.funded) return;
@@ -145,7 +146,7 @@ function control(s) {
       describe(
         'Awaiting gas',
         'Fund the demo wallet',
-        'Send 0.003 test ETH on Arbitrum Sepolia to cover deployment and both players’ gas. This screen updates when it arrives.',
+        'Send 0.003 test ETH on Arbitrum Sepolia to cover round creation and both players’ gas. This screen updates when it arrives.',
       );
     const panel = element('div', undefined, 'address');
     panel.append(
@@ -180,7 +181,7 @@ function control(s) {
     describe(
       'EVM finality',
       'Opening the escrow',
-      'The relayer is waiting for the deployment to finalize on Arbitrum Sepolia. You can try browser encryption while you wait.',
+      'The relayer is waiting for your round opening to finalize on Arbitrum Sepolia. You can try browser encryption while you wait.',
     );
     return;
   }
@@ -197,7 +198,7 @@ function control(s) {
       button('Lock 1 CNPY as ' + names[slot], () =>
         transaction(
           'join',
-          () => ({ slot, contract: s.contract }),
+          () => ({ slot, contract: s.contract, roundId: s.roundId }),
           'Waiting for the Canopy deposit to commit…',
         ),
       ),
@@ -245,7 +246,7 @@ function renderPayout(s) {
   const panel = $('payout');
   panel.replaceChildren();
   if (s.status !== 'SETTLED') return;
-  const receiptURL = '/api/receipts/' + s.contract;
+  const receiptURL = '/api/receipts/' + (s.roundId || s.contract);
   if (!s.payout) {
     panel.append(element('p', 'Reading the settlement transaction and balance snapshots…'),
       link('View settlement receipt ↗', receiptURL));
@@ -293,11 +294,13 @@ function render(s) {
     }),
   );
   const links = [];
-  if (s.contract) links.push(link('View auction contract ↗', explorer + '/address/' + s.contract));
+  if (s.roundId) links.push(element('small', 'Round ID'), element('code', s.roundId, 'hash'));
+  links.push(link(s.contract && !s.roundId ? 'View auction contract ↗' : 'Shared auction contract ↗',
+    explorer + '/address/' + (s.contract || s.sharedContract)));
   for (const [k, hash] of Object.entries(s.receipts).filter(([name]) => name !== 'publication' || !s.payout))
     links.push(
       link(
-        { deployment: 'Deployment', bid0: 'Alice’s encrypted bid', bid1: 'Bob’s encrypted bid', publication: 'Winner publication on Arbiscan' }[k] +
+        { creation: 'Round creation', deployment: 'Deployment', bid0: 'Alice’s encrypted bid', bid1: 'Bob’s encrypted bid', publication: 'Winner publication on Arbiscan' }[k] +
           ' ↗',
         explorer + '/tx/' + hash,
       ),

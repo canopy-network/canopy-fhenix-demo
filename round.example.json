@@ -1,6 +1,6 @@
 {
-  "evmRpc": "https://YOUR-SEPOLIA-RPC",
-  "evmChain": "11155111",
+  "evmRpc": "https://sepolia-rollup.arbitrum.io/rpc",
+  "evmChain": "421614",
   "canopyRpc": "http://127.0.0.1:50002",
   "pluginRpc": "http://127.0.0.1:50010",
   "canopyNetwork": "1",
@@ -16,5 +16,6 @@
     "0x3333333333333333333333333333333333333333",
     "0x4444444444444444444444444444444444444444"
   ],
-  "contract": ""
+  "contract": "0x6244ab99bFE18b74bd4a5f0044a972245431f885",
+  "roundId": ""
 }

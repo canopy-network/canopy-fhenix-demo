@@ -2,6 +2,7 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { concat, getBytes, toBeHex, ZeroAddress } = require('ethers');
+const { artifact: sharedArtifact, readProgress } = require('./rounds.cjs');
 const { publishWinner } = require('./client.cjs');
 const artifact = require('./artifacts/contracts/SealedBid.sol/SealedBid.json');
 const signer = path.join(__dirname, 'auction-sign');
@@ -40,18 +41,25 @@ function canopy(config, source, keyFile) {
 }
 
 // Read code and state from one finalized block. The hash is included in the signed Canopy receipt.
-async function finalizedRound(contract, provider) {
+async function finalizedRound(contract, provider, roundId) {
   const block = await provider.getBlock('finalized');
   if (!block?.hash) throw new Error('EVM RPC must support finalized blocks');
   const address = await contract.getAddress();
   const tag = { blockHash: block.hash, requireCanonical: true };
   const code = await provider.send('eth_getCode', [address, tag]);
   if (code === '0x') return null;
-  if (code.toLowerCase() !== artifact.deployedBytecode.toLowerCase()) throw new Error('Unexpected auction bytecode');
+  const expected = roundId ? sharedArtifact : artifact;
+  if (code.toLowerCase() !== expected.deployedBytecode.toLowerCase()) throw new Error('Unexpected auction bytecode');
   async function read(method, args = []) {
     const data = contract.interface.encodeFunctionData(method, args);
     const result = await provider.send('eth_call', [{ to: address, data }, tag]);
     return contract.interface.decodeFunctionResult(method, result)[0];
+  }
+  if (roundId) {
+    const r = await read('getRound', [roundId]);
+    if (r.operator === ZeroAddress) return null;
+    return { first: base64(r.recipients[0]), second: base64(r.recipients[1]), stake: String(r.stake),
+      expiry: String(r.expiry), network: r.canopyNetwork, chain: r.canopyChain, winner: r.winner, blockHash: block.hash };
   }
   const [first, second, stake, expiry, network, chain, winner] = await Promise.all([
     read('recipients', [0]), read('recipients', [1]), read('stake'), read('expiry'),
@@ -72,11 +80,11 @@ function verifyTerms(config, source, round, state) {
   }
 }
 
-async function relayStep({ config, source, contract, provider, ledger, getClient, onWinnerPublished }) {
+async function relayStep({ config, source, contract, provider, ledger, roundId, getClient, onWinnerPublished }) {
   const state = await ledger.state();
   if (state && state.status !== 'OPEN') return state.status;
-  const round = await finalizedRound(contract, provider);
-  if (!round) return 'waiting for deployment finality';
+  const round = await finalizedRound(contract, provider, roundId);
+  if (!round) return 'waiting for round finality';
   verifyTerms(config, source, round, state);
   if (await ledger.height() >= BigInt(round.expiry)) return state ? 'waiting for refund commit' : 'EXPIRED';
   if (!state) {
@@ -89,13 +97,14 @@ async function relayStep({ config, source, contract, provider, ledger, getClient
     await ledger.send('settleAuction', { winner: base64(round.winner), finalizedBlock: base64(round.blockHash) });
     return 'submitting winner';
   }
-  if (!(await contract.active())) {
-    await (await contract.activate()).wait();
+  const progress = await readProgress(contract, roundId);
+  if (!progress.active) {
+    await (await contract.activate(...(roundId ? [roundId] : []))).wait();
     return 'bidding enabled';
   }
-  if (await contract.winner() !== ZeroAddress) return 'waiting for result finality';
-  if (await contract.submitted(0) && await contract.submitted(1)) {
-    const receipt = await publishWinner(contract, await getClient());
+  if (progress.winner !== ZeroAddress) return 'waiting for result finality';
+  if (progress.submitted.every(Boolean)) {
+    const receipt = await publishWinner(contract, await getClient(), roundId);
     onWinnerPublished?.(receipt);
     return 'winner published';
   }

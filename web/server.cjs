@@ -5,11 +5,10 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const {
   Wallet,
   Contract,
-  ContractFactory,
   JsonRpcProvider,
   parseEther,
   formatEther,
-  getCreateAddress,
+  getAddress,
   ZeroAddress,
   keccak256,
   isHexString,
@@ -20,6 +19,10 @@ const { Ethers6Adapter } = require('@cofhe/sdk/adapters');
 const { payoutReceipt } = require('../receipt.cjs');
 const { relayStep, canopy, sourceKey, base64 } = require('../bridge.cjs');
 const artifact = require('../artifacts/contracts/SealedBid.sol/SealedBid.json');
+
+const { artifact: sharedArtifact, prepareRound, confirmsRound, readProgress, verifySharedCode } = require('../rounds.cjs');
+const deployment = require('../deployments/arbitrum-sepolia.json');
+const sharedAddress = getAddress(process.env.SHARED_AUCTION_ADDRESS || deployment.address);
 
 const root = path.resolve(__dirname, '..');
 const canopyDir = path.resolve(process.env.CANOPY_DEMO_DIR || path.join(root, '.cache/web-canopy'));
@@ -59,16 +62,18 @@ async function getClient() {
   }
   return client;
 }
+const recordId = record => record.roundId || record.address;
 function context(record = round) {
   if (record.canopyRelay !== cfg.players.relay || record.recipients?.join() !== recipients.join()) {
-    throw Error('Select the Canopy data directory used when this round was deployed.');
+    throw Error('Select the Canopy data directory used when this round was opened.');
   }
-  const source = sourceKey(arbSepolia.id, record.address);
+  const source = sourceKey(arbSepolia.id, recordId(record));
   return {
     config: cfg,
     source,
     provider,
-    contract: new Contract(record.address, artifact.abi, operator),
+    roundId: record.roundId,
+    contract: new Contract(record.address, record.roundId ? sharedArtifact.abi : artifact.abi, operator),
     ledger: canopy(cfg, source, key('relay')),
     getClient,
   };
@@ -84,8 +89,9 @@ function writeArchive(file, value) {
   fs.renameSync(file + '.next', file);
 }
 function remember(record) {
-  const { address, canopyRelay, recipients } = record;
-  writeArchive(archivePath(address, ''), { address, canopyRelay, recipients, deployment: record.receipts.deployment });
+  const { address, roundId, canopyRelay, recipients } = record;
+  writeArchive(archivePath(recordId(record), ''), { address, roundId, canopyRelay, recipients,
+    openingHash: record.receipts.creation || record.receipts.deployment });
 }
 if (round) remember(round);
 
@@ -97,7 +103,7 @@ async function readReceipt(address) {
   if (!fs.existsSync(metadata)) throw Error('Unknown demo round.');
   if (!pendingReceipts.has(file)) {
     const record = JSON.parse(fs.readFileSync(metadata));
-    const work = payoutReceipt(context(record), record.deployment).then(receipt => {
+    const work = payoutReceipt(context(record), record.openingHash || record.deployment).then(receipt => {
       writeArchive(file, receipt);
       return receipt;
     }).finally(() => pendingReceipts.delete(file));
@@ -131,33 +137,28 @@ async function checkChain() {
   const manager = await book.getTm(1);
   if (manager === ZeroAddress || (await provider.getCode(manager)) === '0x')
     throw Error('CoFHE Task Manager unavailable.');
+  await verifySharedCode(provider, sharedAddress);
   chainChecked = Date.now();
 }
 async function state() {
-  const ctx = round && context();
-  const [balance, nonce, height, escrow, block, code] = await Promise.all([
+  const record = round;
+  const ctx = record && context(record);
+  const [balance, height, escrow, block, code] = await Promise.all([
     provider.getBalance(operator.address),
-    provider.getTransactionCount(operator.address, 'pending'),
     canopy(cfg, '0x', key('relay')).height(),
     ctx?.ledger.state(),
     provider.getBlockNumber(),
-    ctx ? provider.getCode(round.address) : Promise.resolve('0x'),
+    ctx ? provider.getCode(record.address) : Promise.resolve('0x'),
     checkChain(),
   ]);
   const live = code !== '0x';
-  if (live && code.toLowerCase() !== artifact.deployedBytecode.toLowerCase())
-    throw Error('Unexpected auction contract code.');
-  const [active, a, b, winner] = live
-    ? await Promise.all([
-        ctx.contract.active(),
-        ctx.contract.submitted(0),
-        ctx.contract.submitted(1),
-        ctx.contract.winner(),
-      ])
-    : [false, false, false, ZeroAddress];
-  const status = round?.failed
+  const expected = record?.roundId ? sharedArtifact : artifact;
+  if (live && code.toLowerCase() !== expected.deployedBytecode.toLowerCase()) throw Error('Unexpected auction contract code.');
+  const progress = live ? await readProgress(ctx.contract, ctx.roundId)
+    : { active: false, submitted: [false, false], winner: ZeroAddress };
+  const status = record?.failed
     ? 'FAILED'
-    : escrow?.status || (round && BigInt(height) >= BigInt(round.expiry) ? 'EXPIRED' : null);
+    : escrow?.status || (record && BigInt(height) >= BigInt(record.expiry) ? 'EXPIRED' : null);
   return {
     operator: operator.address,
     players: players.map((p) => p.address),
@@ -165,18 +166,20 @@ async function state() {
     funded: balance >= budget,
     height: String(height),
     block,
-    contract: round?.address || null,
-    previewContract: round?.address || getCreateAddress({ from: operator.address, nonce }),
-    expiry: round?.expiry || null,
+    contract: record?.address || null,
+    roundId: record?.roundId || null,
+    sharedContract: sharedAddress,
+    previewContract: record?.address || sharedAddress,
+    expiry: record?.expiry || null,
     status,
     deposits: escrow?.deposits || 0,
-    bids: [a, b],
-    active,
+    bids: progress.submitted,
+    active: progress.active,
     winner: escrow?.winner ? roles[recipients.map(base64).indexOf(escrow.winner)] : null,
-    published: winner !== ZeroAddress,
-    receipts: round?.receipts || {},
-    payout: round && fs.existsSync(archivePath(round.address, '-receipt'))
-      ? JSON.parse(fs.readFileSync(archivePath(round.address, '-receipt'))) : null,
+    published: progress.winner !== ZeroAddress,
+    receipts: record?.receipts || {},
+    payout: record && fs.existsSync(archivePath(recordId(record), '-receipt'))
+      ? JSON.parse(fs.readFileSync(archivePath(recordId(record), '-receipt'))) : null,
     relayMessage,
     relayError,
     finalizedBlock: escrow?.finalizedBlock
@@ -184,40 +187,38 @@ async function state() {
       : null,
   };
 }
-async function deploy(s) {
+async function createRound(s, previousRound) {
+  if ((round ? recordId(round) : null) !== previousRound) throw Error('Refresh to select the current round.');
   if (round && !['SETTLED', 'REFUNDED', 'EXPIRED', 'FAILED'].includes(s.status))
     throw Error('A round is already in progress.');
   if (!s.funded) throw Error('Fund the demo gas wallet with 0.003 Arbitrum Sepolia ETH.');
   const expiry = String(BigInt(s.height) + 16000n);
-  const tx = await new ContractFactory(artifact.abi, artifact.bytecode, operator).getDeployTransaction(
-    players.map((p) => p.address),
-    recipients,
-    cfg.canopyNetwork,
-    cfg.canopyChain,
-    stake,
-    expiry,
-  );
+  const shared = new Contract(sharedAddress, sharedArtifact.abi, operator);
+  const { roundId, tx } = await prepareRound(shared, operator.address, [
+    players.map(p => p.address), recipients, cfg.canopyNetwork, cfg.canopyChain, stake, expiry,
+  ]);
   const populated = await operator.populateTransaction(tx);
   const raw = await operator.signTransaction(populated);
   round = {
     canopyRelay: cfg.players.relay,
     recipients,
-    address: getCreateAddress({ from: operator.address, nonce: populated.nonce }),
+    address: sharedAddress,
+    roundId,
     expiry,
     raw,
-    receipts: { deployment: keccak256(raw) },
+    receipts: { creation: keccak256(raw) },
   };
   relayMessage = '';
   relayError = '';
-  save(); // Persist the signed deployment before broadcast so an interrupted request can resume.
+  save(); // Persist the signed round creation before broadcast so an interrupted request can resume.
   remember(round);
   await provider.broadcastTransaction(raw);
 }
 async function act(action, data) {
   const s = await state();
-  if (action === 'deploy') return deploy(s);
+  if (action === 'create') return createRound(s, data.previousRound);
   const slot = data.slot;
-  if (!round || data.contract !== round.address || ![0, 1].includes(slot))
+  if (!round || data.contract !== round.address || (data.roundId || null) !== (round.roundId || null) || ![0, 1].includes(slot))
     throw Error('Refresh to select a current participant.');
   if (s.status !== 'OPEN' || BigInt(s.height) >= BigInt(round.expiry))
     throw Error('Wait for an open Canopy escrow.');
@@ -243,7 +244,7 @@ async function act(action, data) {
   const balance = await provider.getBalance(wallet.address);
   if (balance < allowance)
     await (await operator.sendTransaction({ to: wallet.address, value: allowance - balance })).wait();
-  const tx = await contract.connect(wallet).bid(data.handle, data.proof);
+  const tx = await contract.connect(wallet).bid(...(round.roundId ? [round.roundId] : []), data.handle, data.proof);
   round.receipts['bid' + slot] = tx.hash;
   save();
   await tx.wait();
@@ -253,19 +254,20 @@ async function tick() {
   try {
     await checkChain();
     if (round.raw) {
-      const receipt = await provider.getTransactionReceipt(round.receipts.deployment);
+      const hash = round.receipts.creation || round.receipts.deployment;
+      const receipt = await provider.getTransactionReceipt(hash);
       if (!receipt) {
-        if (!(await provider.getTransaction(round.receipts.deployment)))
+        if (!(await provider.getTransaction(hash)))
           await provider.broadcastTransaction(round.raw);
         return;
       }
-      if (!receipt.status) {
+      if (!receipt.status || (round.roundId && !confirmsRound(context().contract, round.roundId, receipt))) {
         round.finished = true;
         round.failed = true;
       }
       delete round.raw;
       save();
-      if (round.failed) throw Error('Deployment reverted.');
+      if (round.failed) throw Error('Could not confirm the round opening.');
     }
     relayMessage = await relayStep({
       ...context(),
@@ -275,7 +277,7 @@ async function tick() {
       },
     });
     relayError = '';
-    if (relayMessage === 'SETTLED') await readReceipt(round.address);
+    if (relayMessage === 'SETTLED') await readReceipt(recordId(round));
     if (['SETTLED', 'REFUNDED', 'EXPIRED'].includes(relayMessage)) {
       round.finished = true;
       save();
@@ -312,7 +314,7 @@ http
       const receiptRoute = /^\/api\/receipts\/(0x[a-fA-F0-9]{40})$/.exec(url);
       if (req.method === 'GET' && receiptRoute) return json(res, 200, await readReceipt(receiptRoute[1]));
       if (req.method === 'GET' && url === '/api/state') return json(res, 200, await state());
-      if (req.method === 'POST' && ['/api/deploy', '/api/join', '/api/bid'].includes(url)) {
+      if (req.method === 'POST' && ['/api/create', '/api/join', '/api/bid'].includes(url)) {
         if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json')
           return json(res, 403, { error: 'Use the demo interface.' });
         let body = '';
