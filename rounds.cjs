@@ -21,12 +21,12 @@ function confirmsRound(contract, roundId, receipt) {
 async function readProgress(contract, roundId) {
   if (roundId) {
     const r = await contract.getRound(roundId);
-    return { active: r.active, submitted: r.submitted, winner: r.winner };
+    return { exists: r.operator !== ZeroAddress, active: r.active, submitted: r.submitted, winner: r.winner };
   }
   const [active, first, second, winner] = await Promise.all([
     contract.active(), contract.submitted(0), contract.submitted(1), contract.winner(),
   ]);
-  return { active, submitted: [first, second], winner };
+  return { exists: true, active, submitted: [first, second], winner };
 }
 
 async function verifySharedCode(provider, address) {

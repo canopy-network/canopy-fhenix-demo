@@ -17,7 +17,7 @@ const { arbSepolia } = require('@cofhe/sdk/chains');
 const { createCofheClient, createCofheConfig } = require('@cofhe/sdk/node');
 const { Ethers6Adapter } = require('@cofhe/sdk/adapters');
 const { payoutReceipt } = require('../receipt.cjs');
-const { relayStep, canopy, sourceKey, base64 } = require('../bridge.cjs');
+const { relayStep, canopy, sourceKey, base64, confirmedRound, verifyTerms } = require('../bridge.cjs');
 const artifact = require('../artifacts/contracts/SealedBid.sol/SealedBid.json');
 
 const { artifact: sharedArtifact, prepareRound, confirmsRound, readProgress, verifySharedCode } = require('../rounds.cjs');
@@ -142,10 +142,8 @@ async function checkChain() {
 }
 async function openingProgress(record) {
   const hash = record.receipts.creation || record.receipts.deployment;
-  const [receipt, finalized] = await Promise.all([
-    provider.getTransactionReceipt(hash), provider.getBlock('finalized'),
-  ]);
-  return { includedBlock: receipt?.blockNumber ?? null, finalizedThrough: finalized?.number ?? null };
+  const receipt = await provider.getTransactionReceipt(hash);
+  return { includedBlock: receipt?.blockNumber ?? null };
 }
 async function state() {
   const record = round;
@@ -162,7 +160,7 @@ async function state() {
   const expected = record?.roundId ? sharedArtifact : artifact;
   if (live && code.toLowerCase() !== expected.deployedBytecode.toLowerCase()) throw Error('Unexpected auction contract code.');
   const progress = live ? await readProgress(ctx.contract, ctx.roundId)
-    : { active: false, submitted: [false, false], winner: ZeroAddress };
+    : { exists: false, active: false, submitted: [false, false], winner: ZeroAddress };
   const status = record?.failed
     ? 'FAILED'
     : escrow?.status || (record && BigInt(height) >= BigInt(record.expiry) ? 'EXPIRED' : null);
@@ -182,6 +180,7 @@ async function state() {
     status,
     deposits: escrow?.deposits || 0,
     bids: progress.submitted,
+    roundPresent: progress.exists,
     active: progress.active,
     winner: escrow?.winner ? roles[recipients.map(base64).indexOf(escrow.winner)] : null,
     published: progress.winner !== ZeroAddress,
@@ -230,7 +229,12 @@ async function act(action, data) {
     throw Error('Refresh to select a current participant.');
   if (s.status !== 'OPEN' || BigInt(s.height) >= BigInt(round.expiry))
     throw Error('Wait for an open Canopy escrow.');
-  const { source, contract } = context();
+  const { source, contract, ledger: escrowLedger } = context();
+  const [confirmed, escrow] = await Promise.all([
+    confirmedRound(contract, provider, round.roundId), escrowLedger.state(),
+  ]);
+  if (!confirmed || escrow?.status !== 'OPEN') throw Error('Waiting for the current EVM round and Canopy escrow.');
+  verifyTerms(cfg, source, confirmed, escrow);
   if (action === 'join') {
     if (s.deposits & (1 << slot)) throw Error('This stake is already locked.');
     const ledger = canopy(cfg, source, key(roles[slot]));

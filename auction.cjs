@@ -4,7 +4,7 @@ const { sepolia, baseSepolia, arbSepolia } = require('@cofhe/sdk/chains');
 const { createCofheClient, createCofheConfig } = require('@cofhe/sdk/node');
 const { Ethers6Adapter } = require('@cofhe/sdk/adapters');
 const { submitBid } = require('./client.cjs');
-const { canopy, relay, sourceKey, base64, finalizedRound, verifyTerms } = require('./bridge.cjs');
+const { canopy, relay, sourceKey, base64, confirmedRound, verifyTerms } = require('./bridge.cjs');
 const { artifact: sharedArtifact, prepareRound, confirmsRound, readProgress } = require('./rounds.cjs');
 const artifact = require('./artifacts/contracts/SealedBid.sol/SealedBid.json');
 
@@ -61,7 +61,7 @@ async function main() {
     if (getAddress(operator) !== wallet.address) throw new Error('Wrong EVM operator key');
     return relay({ config: cfg, source, contract, provider, ledger, roundId, getClient });
   }
-  const round = await finalizedRound(contract, provider, roundId);
+  const round = await confirmedRound(contract, provider, roundId);
   const state = await ledger.state();
   if (!round || state?.status !== 'OPEN' || await ledger.height() >= BigInt(state.terms.expiry)) throw new Error('No open escrow');
   verifyTerms(cfg, source, round, state);

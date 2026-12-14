@@ -43,7 +43,7 @@ async function transaction(action, payload, progress) {
     await api(action, await payload());
     $('message').textContent =
       action === 'create'
-        ? 'Round creation broadcast. Waiting for public testnet finality.'
+        ? 'Round creation sent to Arbitrum Sepolia.'
         : 'Transaction confirmed.';
   } catch (err) {
     $('message').textContent = err.message;
@@ -94,7 +94,7 @@ function control(s) {
     s.funded,
     s.status,
     s.opening?.includedBlock,
-    s.opening?.finalizedThrough,
+    s.roundPresent,
     s.deposits,
     s.active,
     s.bids.join(),
@@ -180,24 +180,25 @@ function control(s) {
     return;
   }
   if (!s.status) {
-    const { includedBlock, finalizedThrough } = s.opening || {};
+    const { includedBlock } = s.opening || {};
     if (includedBlock == null) {
       describe('Round creation', 'Waiting for Arbitrum Sepolia',
-        'Your round transaction has been sent. Alice can lock her stake once the transaction is finalized and Canopy opens the escrow.');
-    } else if (finalizedThrough == null || finalizedThrough < includedBlock) {
-      const checkpoint = finalizedThrough == null ? '' : ' Arbitrum has finalized through block ' + finalizedThrough.toLocaleString() + '.';
-      describe('EVM finality', 'Waiting for round finality',
-        'Your round was included in Arbitrum block ' + includedBlock.toLocaleString() + '.' + checkpoint +
-        ' Alice’s button unlocks automatically when Canopy opens the escrow.');
+        'Your round transaction has been sent. Alice can lock her stake once Arbitrum includes the transaction and Canopy opens the escrow.');
     } else {
       describe('Canopy escrow', 'Opening the escrow on Canopy',
-        'Arbitrum finalized your round. Alice’s button unlocks when the escrow is confirmed on your local Canopy chain.');
+        'Arbitrum included your round in block ' + includedBlock.toLocaleString() +
+        '. Alice’s button unlocks when Canopy confirms the escrow.');
     }
     const next = element('button', 'Lock 1 CNPY as Alice');
     next.type = 'button';
     next.disabled = true;
     next.setAttribute('aria-describedby', 'instruction');
     controls.append(next);
+    return;
+  }
+  if (s.status === 'OPEN' && s.roundPresent === false) {
+    describe('Arbitrum Sepolia', 'Waiting for the round to return',
+      'Canopy has opened the escrow, but the round is missing from the current Arbitrum chain. If it stays missing, Canopy refunds any locked stakes at expiry.');
     return;
   }
   if (s.deposits !== 3) {

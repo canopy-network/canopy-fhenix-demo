@@ -40,10 +40,10 @@ function canopy(config, source, keyFile) {
   return { height, state, send, address };
 }
 
-// Read code and state from one finalized block. The hash is included in the signed Canopy receipt.
-async function finalizedRound(contract, provider, roundId) {
-  const block = await provider.getBlock('finalized');
-  if (!block?.hash) throw new Error('EVM RPC must support finalized blocks');
+// Pin every code and state read to the same canonical block.
+async function readRound(contract, provider, roundId, blockTag) {
+  const block = await provider.getBlock(blockTag);
+  if (!block?.hash) throw new Error('EVM RPC must support ' + blockTag + ' blocks');
   const address = await contract.getAddress();
   const tag = { blockHash: block.hash, requireCanonical: true };
   const code = await provider.send('eth_getCode', [address, tag]);
@@ -69,6 +69,14 @@ async function finalizedRound(contract, provider, roundId) {
     network, chain, winner, blockHash: block.hash };
 }
 
+function confirmedRound(contract, provider, roundId) {
+  return readRound(contract, provider, roundId, 'latest');
+}
+
+function finalizedRound(contract, provider, roundId) {
+  return readRound(contract, provider, roundId, 'finalized');
+}
+
 function verifyTerms(config, source, round, state) {
   if (round.network !== BigInt(config.canopyNetwork) || round.chain !== BigInt(config.canopyChain)) {
     throw new Error('Wrong Canopy destination');
@@ -76,25 +84,30 @@ function verifyTerms(config, source, round, state) {
   if (!state) return;
   const terms = state.terms;
   if (terms.source !== base64(source) || ['first', 'second', 'stake', 'expiry'].some(k => terms[k] !== round[k])) {
-    throw new Error('Canopy escrow differs from finalized contract terms');
+    throw new Error('Canopy escrow differs from EVM contract terms');
   }
 }
 
 async function relayStep({ config, source, contract, provider, ledger, roundId, getClient, onWinnerPublished }) {
   const state = await ledger.state();
   if (state && state.status !== 'OPEN') return state.status;
-  const round = await finalizedRound(contract, provider, roundId);
-  if (!round) return 'waiting for round finality';
+  const height = await ledger.height();
+  if (state && height >= BigInt(state.terms.expiry)) return 'waiting for refund commit';
+  const round = await confirmedRound(contract, provider, roundId);
+  if (!round) return 'waiting for round confirmation';
   verifyTerms(config, source, round, state);
-  if (await ledger.height() >= BigInt(round.expiry)) return state ? 'waiting for refund commit' : 'EXPIRED';
   if (!state) {
+    if (height >= BigInt(round.expiry)) return 'EXPIRED';
     const { first, second, stake, expiry } = round;
     await ledger.send('openAuction', { first, second, stake, expiry });
     return 'opening escrow';
   }
   if (state.deposits !== 3) return 'waiting for deposits';
   if (round.winner !== ZeroAddress) {
-    await ledger.send('settleAuction', { winner: base64(round.winner), finalizedBlock: base64(round.blockHash) });
+    const finalized = await finalizedRound(contract, provider, roundId);
+    if (!finalized || finalized.winner !== round.winner) return 'waiting for result finality';
+    verifyTerms(config, source, finalized, state);
+    await ledger.send('settleAuction', { winner: base64(finalized.winner), finalizedBlock: base64(finalized.blockHash) });
     return 'submitting winner';
   }
   const progress = await readProgress(contract, roundId);
@@ -136,4 +149,4 @@ async function relay(ctx) {
   }
 }
 
-module.exports = { canopy, finalizedRound, verifyTerms, relayStep, relay, sourceKey, base64 };
+module.exports = { canopy, confirmedRound, finalizedRound, verifyTerms, relayStep, relay, sourceKey, base64 };
