@@ -165,13 +165,25 @@ article p {
   font-size: 14px;
   margin: 0 0 16px;
 }
-.lab {
-  background: #edf2e9;
+.activity { background: #edf2e9; }
+.activity-facts, #links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 8px 16px;
+  margin-top: 14px;
 }
-.lab h2 {
-  margin-top: 9px;
-  font-size: 22px;
+.activity-facts span, #hashes small, #opening-block {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
 }
+#opening-block[hidden] { display: none; }
+#hashes small, #opening-block { margin-top: 12px; }
+#links {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+#links a { color: var(--green); font-size: 13px; }
 .body label,
 .small {
   font-size: 12px;
@@ -241,8 +253,7 @@ code,
     monospace;
   overflow-wrap: anywhere;
 }
-.address,
-#proof:not(:empty) {
+.address {
   border: 1px solid var(--line);
   background: #f6f8f3;
   padding: 11px 13px;
@@ -252,8 +263,7 @@ code,
 .hash {
   display: block;
 }
-.address small,
-#proof small {
+.address small {
   display: block;
   font-size: 11px;
   font-weight: bold;
@@ -274,18 +284,11 @@ code,
   font-variant-numeric: tabular-nums;
 }
 #step-elapsed { color: var(--muted); }
-#preview-clock:not([hidden]) { margin-top: 12px; }
 #message:empty {
   display: none;
 }
 #message:not(:empty) {
   margin: 14px 0 0;
-}
-#proof:not(:empty) {
-  margin-top: 12px;
-}
-#proof {
-  font-size: 13px;
 }
 .ledger {
   background: #203f32;
@@ -349,12 +352,6 @@ code,
   font-size: 12px;
   color: #d1dfcc;
 }
-.ledger a {
-  color: #deefb9;
-  font-size: 12px;
-  display: block;
-  margin-top: 9px;
-}
 .mini {
   color: var(--green);
 }
@@ -407,6 +404,8 @@ footer span {
   .layout {
     grid-template-columns: 1fr;
   }
+  .left { display: contents; }
+  .activity { order: 1; }
   .intro {
     padding: 30px 0 22px;
   }
@@ -435,8 +434,6 @@ footer span {
 .signers p { margin: 8px 0 0; font-size: 13px; }
 #payout:not(:empty) { margin-top: 16px; border-top: 1px solid #446052; padding-top: 12px; }
 #payout h3 { margin: 0 0 8px; font-size: 16px; }
-#payout .hash { margin-top: 4px; font-size: 11px; }
 #payout p { color: inherit; }
 
 #round-control { scroll-margin-top: 16px; }
-.body #preview-guide { margin: 12px 0 0; }
