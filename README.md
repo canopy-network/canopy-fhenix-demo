@@ -2,6 +2,8 @@
 
 Run a two-player contest on your own computer. Alice and Bob each lock **1 test CNPY** on a local Canopy chain. Their secret bids are whole-number scores. Fhenix CoFHE compares them on encrypted data, using a shared application contract on public Arbitrum Sepolia. Each installation generates its own gas wallet and signs for its own rounds. The higher score wins the **2 test CNPY** pot. Alice wins a tie.
 
+![Completed auction showing both bids sealed and a Canopy escrow receipt for Bob’s 2 test CNPY payout.](docs/images/sealed-bid-payout.webp)
+
 ## Run it locally
 
 Use macOS or Linux with Bash, Git, Make, Go 1.26+, Python 3 and Node.js 22.12+ or 24 with npm. On minimal Linux images, install procps so the upstream plugin launcher can check its child process with `ps -p`. Allow the first setup to download and build Canopy and its bundled wallet and explorer. Canopy uses a single plugin socket per host. Start this on a machine with that socket available.
