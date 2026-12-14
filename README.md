@@ -1,0 +1,50 @@
+# Canopy × Fhenix sealed-bid demo
+
+Run a two-player contest on your own computer. Alice and Bob each lock **1 test CNPY** on a local Canopy chain. Their secret bids are whole-number scores. Fhenix CoFHE compares them on encrypted data, using an application contract on public Arbitrum Sepolia. The higher score wins the **2 test CNPY** pot. Alice wins a tie.
+
+## Run it locally
+
+Use macOS or Linux with Git, Make, Go 1.26+, Python 3 and Node.js 22.12+ or 24 with npm. Allow the first setup to download and build Canopy and its bundled wallet and explorer. Canopy uses a single plugin socket per host. Start this on a machine with that socket available.
+
+```sh
+git clone https://github.com/andrewnguyen22/canopy-fhenix-demo.git
+cd canopy-fhenix-demo
+npm ci
+npm run setup
+npm run canopy
+```
+
+Leave the node running. In another terminal in the same directory, run:
+
+```sh
+npm run web
+```
+
+Open **http://127.0.0.1:4173**. Both services run on your machine. The setup script checks out a pinned revision of the escrow plugin on the maintainer’s Canopy fork. [Pinned Canopy implementation](https://github.com/andrewnguyen22/canopy/tree/ef4dd977b7444a7dfcf8f7cfda6bf5a936956b14/plugin/go)
+
+## Try a round
+
+1. **Preview encryption for free.** Enter a score under **Try a private bid**. The browser downloads Fhenix’s public key and proof parameters, encrypts your score and obtains a verifier-signed handle. A preview sends no transaction.
+2. **Fund your instance.** Copy the gas wallet shown in your interface and send it 0.003 **Arbitrum Sepolia test ETH** (chain ID 421614). This starting budget covers deployment and sponsors the two test bidders. The Canopy genesis already funds the demo players with local test CNPY. [Testnet faucet](https://www.alchemy.com/faucets/arbitrum-sepolia)
+3. **Deploy and lock.** Deploy the auction, then wait for the EVM deployment to finalize. Lock 1 test CNPY as Alice and then as Bob.
+4. **Bid and compare.** Try Alice at 19 and Bob at 27. The EVM receives a ciphertext handle and proof for each bid. Only the comparison bit receives permission for public decryption. Wallet addresses, escrow terms and transaction timing are public.
+5. **Verify the payout.** After the finalized winner reaches Canopy, inspect the winner-publication transaction on Arbiscan and open the local settlement receipt. It includes the Canopy transaction hash and height, the relayer fee, and the winner’s account balances immediately before and after settlement. Save that JSON to accompany a recording. The public EVM links work for other people; local Canopy evidence belongs to this instance. If the deadline passes, Canopy refunds each actual depositor at expiry, with transaction fees already paid.
+
+Public EVM finality can take several minutes after deployment and again after winner publication. Leave the services running while you wait. To resume after a restart, use the same directories and rerun the two startup commands.
+
+## Who controls the wallets?
+
+One presenter plays both roles. The browser encrypts each bid; the local server signs transactions using its dedicated test accounts. The local relayer reads the finalized EVM result and signs its report to Canopy. Canopy accepts that signer's choice of either funded participant, checks the deadline and pays the pot. Running separate copies gives each presenter their own wallets, escrow and gas budget.
+
+Wallets and round data are stored under the ignored `.cache/` directory. Preserve it to reuse funds and receipts. `CANOPY_DEMO_DIR` selects the Canopy data directory for both services and `WEB_DEMO_DIR` selects the testnet wallets and receipt archive. Bindings and browser origin checks assume loopback access.
+
+## Build and test
+
+- `npm run compile` builds the live application contract. `npm run web` uses that build and the real CoFHE browser SDK.
+- `npm test` also builds a separate Hardhat test environment with mock CoFHE contracts. It checks comparison, ties, input permissions and publication signatures.
+- `python3 demo.py` starts a disposable Canopy chain for local payout and refund integration tests after setup. Stop the persistent Canopy node first to free its plugin socket.
+- `make -C .cache/canopy/plugin/go test` tests the Go escrow plugin.
+
+The contract, relay and browser code are in this repository. The CLI in `auction.cjs` supports separate signer files and the public terms in `round.example.json`. The Canopy database holds the custom escrow records; its JSON genesis export omits them.
+
+The header uses the upstream [Canopy wordmark](https://github.com/canopy-network/canopy/blob/1c37b13eb4658cd6f6857740ac9d069ed48fcbbe/canopy-logo-white-bg.svg) and the wordmark from the [Fhenix website](https://www.fhenix.io/).

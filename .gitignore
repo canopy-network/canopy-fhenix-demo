@@ -1,0 +1,12 @@
+artifacts/
+cache/
+cofhe-mocks/
+auction-sign
+round.local.json
+*.key
+node_modules/
+.cache/
+.test-key
+.env
+__pycache__/
+.DS_Store
