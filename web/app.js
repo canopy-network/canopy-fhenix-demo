@@ -3,11 +3,7 @@ const names = ['Alice', 'Bob'];
 const explorer = 'https://sepolia.arbiscan.io';
 let bidInFlight = null;
 const requestTimeout = 15000;
-let nextPollAt = 0;
-let pollStarted = 0;
-let stepStarted = Date.now();
-let stepKey = 'connecting';
-let checkLabel = 'status';
+let refreshTimer;
 let current,
   pending = false,
   viewKey = '',
@@ -44,7 +40,6 @@ async function transaction(action, payload, progress) {
   if (pending) return;
   const request = { action, body: payload() };
   pending = request;
-  setStep(action + (request.body.slot ?? ''), action === 'create' ? 'round' : 'deposit');
   $('instruction').textContent = progress;
   $('message').textContent = '';
   for (const b of $('controls').querySelectorAll('button,input')) b.disabled = true;
@@ -88,7 +83,6 @@ function scoreForm(slot, s) {
     const attempt = { slot, round: s.roundId || s.contract, stage: 'encrypting',
       previousHash: s.receipts['bid' + slot] };
     bidInFlight = attempt;
-    nextPollAt = Math.min(nextPollAt, Date.now() + 3000);
     const score = input.value;
     input.value = '';
     $('message').textContent = '';
@@ -134,6 +128,7 @@ function control(s) {
   }
   const bidHash = bidInFlight && s.receipts['bid' + bidInFlight.slot];
   const broadcast = bidHash && bidHash !== bidInFlight.previousHash;
+  const winnerConfirmed = s.requiredConfirmations > 0 && s.winnerConfirmations >= s.requiredConfirmations;
   const key = [
     s.contract,
     s.roundId,
@@ -150,16 +145,14 @@ function control(s) {
     broadcast ? bidHash : '',
     s.published,
     s.publishedWinner,
-    s.winnerConfirmations,
-    s.requiredConfirmations,
+    winnerConfirmed,
     s.winner,
     !s.contract || done ? s.balance : '',
   ].join('/');
   if (key === viewKey || pending) return;
   viewKey = key;
   controls.replaceChildren();
-  function describe(title, text, label = 'status', key = title) {
-    setStep((s.roundId || s.contract || '') + '/' + key, label);
+  function describe(title, text) {
     $('title').textContent = title;
     $('instruction').textContent = text;
   }
@@ -168,17 +161,16 @@ function control(s) {
       describe(
         s.winner + ' won 2 test CNPY',
         s.payout ? 'Open the receipt to see the prize land in ' + s.winner + '’s wallet.' : 'Canopy paid ' + s.winner + ' and the receipt is on its way.',
-        s.payout ? null : 'receipt',
       );
     else if (s.status === 'FAILED')
       describe(
         'Round opening failed',
-        'Check the round creation receipt to see why the auction failed to open.', null,
+        'Check the round creation receipt to see why the auction failed to open.',
       );
     else if (done)
       describe(
         s.status === 'REFUNDED' ? 'Canopy refunded the deposits' : 'The round expired',
-        s.status === 'REFUNDED' ? 'Canopy returned each locked stake to the player who deposited it.' : 'Create a new round to give Alice and Bob another chance to play.', null,
+        s.status === 'REFUNDED' ? 'Canopy returned each locked stake to the player who deposited it.' : 'Create a new round to give Alice and Bob another chance to play.',
       );
     else
       describe(
@@ -197,9 +189,8 @@ function control(s) {
     if (!done)
       describe(
         'Fund the demo wallet',
-        'Send 0.003 Arbitrum Sepolia test ETH to this wallet to cover the round’s transaction fees.', 'balance',
+        'Send 0.003 Arbitrum Sepolia test ETH to this wallet to cover the round’s transaction fees.',
       );
-    if (done) setStep('funding', 'balance');
     const panel = element('div', undefined, 'address');
     panel.append(
       element(
@@ -233,10 +224,10 @@ function control(s) {
     const { includedBlock } = s.opening || {};
     if (includedBlock == null) {
       describe('Confirming your round transaction',
-        'Once Arbitrum records your round, Canopy can open the prize pot.', 'receipt');
+        'Once Arbitrum records your round, Canopy can open the prize pot.');
     } else {
       describe('Opening the escrow on Canopy',
-        'Alice can lock her stake as soon as Canopy opens the prize pot.', 'escrow');
+        'Alice can lock her stake as soon as Canopy opens the prize pot.');
     }
     const next = element('button', 'Lock 1 CNPY as Alice');
     next.type = 'button';
@@ -247,7 +238,7 @@ function control(s) {
   }
   if (s.status === 'OPEN' && s.roundPresent === false) {
     describe('Waiting for the round to return',
-      'If the round stays missing from Arbitrum, Canopy will return any locked stakes when it expires.', 'round');
+      'If the round stays missing from Arbitrum, Canopy will return any locked stakes when it expires.');
     return;
   }
   if (s.deposits !== 3) {
@@ -271,7 +262,7 @@ function control(s) {
   if (!s.active) {
     describe(
       'Both stakes are locked',
-      'With 2 test CNPY in the pot, the auction is opening for private bids.', 'activation',
+      'With 2 test CNPY in the pot, the auction is opening for private bids.',
     );
     return;
   }
@@ -279,7 +270,7 @@ function control(s) {
     const name = names[bidInFlight.slot];
     if (broadcast) {
       describe('Confirming ' + name + '’s bid',
-        'Arbitrum is recording ' + name + '’s encrypted bid while the score stays private.', 'bid');
+        'Arbitrum is recording ' + name + '’s encrypted bid while the score stays private.');
       controls.append(link('View bid on Arbiscan ↗', explorer + '/tx/' + bidHash));
     } else if (bidInFlight.stage === 'encrypting') {
       describe('Encrypting ' + name + '’s bid',
@@ -304,21 +295,16 @@ function control(s) {
   if (!s.published) {
     describe(
       'Comparing the sealed bids',
-      'Fhenix finds the higher bid without revealing either player’s score.', 'winner',
+      'Fhenix finds the higher bid without revealing either player’s score.',
     );
   } else {
     const winner = s.publishedWinner || 'the winner';
-    const count = s.winnerConfirmations;
-    const needed = s.requiredConfirmations;
-    if (count === needed) {
+    if (winnerConfirmed) {
       describe('Waiting for the Canopy payout',
-        'With five confirmations in, Canopy can pay ' + winner + ' the 2 test CNPY pot.', 'payout');
+        'With five confirmations in, Canopy can pay ' + winner + ' the 2 test CNPY pot.');
     } else {
-      const title = count == null ? 'Checking the winner’s confirmations' : count + ' of ' + needed + ' confirmations';
-      const remaining = needed - count;
-      const detail = count == null ? 'The relayer is checking when Arbitrum recorded the win for ' + winner + '.'
-        : 'After ' + remaining + (remaining === 1 ? ' more Arbitrum block' : ' more Arbitrum blocks') + ', the relayer can send the pot to ' + winner + '.';
-      describe(title, detail, 'confirmation', 'confirmations');
+      describe('Confirming the winner',
+        'The relayer is checking the result on Arbitrum before Canopy pays the pot.');
     }
   }
 }
@@ -475,34 +461,10 @@ function render(s) {
   renderPayout(s);
   if (s.relayError && !pending) $('message').textContent = 'Relayer retrying · ' + s.relayError;
 }
-function setStep(key, label) {
-  if (key !== stepKey) stepStarted = Date.now();
-  stepKey = key;
-  checkLabel = label;
-  updateStatusClock();
-}
-
-function updateStatusClock() {
-  const now = Date.now();
-  const disconnected = !$('connection').hidden;
-  const label = disconnected ? 'connection' : checkLabel;
-  $('status-clock').hidden = !label;
-  if (label) {
-    const deadline = polling ? pollStarted + requestTimeout : nextPollAt;
-    const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
-    $('check-countdown').textContent = polling
-      ? 'Checking ' + label + ' · request timeout in ' + seconds + 's'
-      : 'Next ' + label + ' check in ' + seconds + 's';
-    $('step-elapsed').textContent = Math.floor((now - stepStarted) / 1000) + 's on this step';
-  }
-
-}
-
 async function refresh() {
   if (polling) return;
   polling = true;
-  pollStarted = Date.now();
-  updateStatusClock();
+  clearTimeout(refreshTimer);
   try {
     const state = await api('state');
     const hasDraft = Array.from(document.querySelectorAll('input')).some(input => input.value !== '');
@@ -524,8 +486,8 @@ async function refresh() {
     }
   } finally {
     polling = false;
-    nextPollAt = Date.now() + (checkLabel || pending ? 3000 : 6000);
-    updateStatusClock();
+    const finished = current?.payout || ['REFUNDED', 'EXPIRED', 'FAILED'].includes(current?.status);
+    refreshTimer = setTimeout(refresh, finished && current.funded && !pending ? 6000 : 3000);
   }
 }
 document.addEventListener('visibilitychange', () => {
@@ -536,7 +498,3 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) refresh();
 });
 refresh();
-setInterval(() => {
-  if (Date.now() >= nextPollAt) refresh();
-  updateStatusClock();
-}, 1000);

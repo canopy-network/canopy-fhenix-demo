@@ -355,21 +355,6 @@ code,
   font-weight: bold;
   margin-bottom: 4px;
 }
-.timing:not([hidden]) {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  padding: 10px 12px;
-  margin: 0 0 14px;
-  border-left: 3px solid var(--green);
-  background: #edf3e8;
-  color: var(--ink);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-#step-elapsed { color: var(--muted); }
 #message:empty {
   display: none;
 }

@@ -29,8 +29,7 @@ export async function encryptBid(value, account, contract, onProgress) {
     .onStep((step, context) => {
       const index = steps.indexOf(step);
       if (index >= 0 && context?.isStart) {
-        const left = steps.length - index;
-        onProgress?.(labels[index] + ' · ' + left + (left === 1 ? ' stage left' : ' stages left'));
+        onProgress?.(labels[index]);
       }
     })
     .execute();
