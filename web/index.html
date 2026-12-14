@@ -22,19 +22,45 @@
     </header>
     <main class="wrap">
       <section class="intro">
-        <div class="network"><i></i> ARBITRUM SEPOLIA</div>
-        <h1>Sealed-bid auction<span>.</span></h1>
+        <h1>Outbid your rival<span>.</span></h1>
         <p>
-          Play as Alice and Bob to see who wins 2 test CNPY without revealing either bid.
+          Play both sides for 2 test CNPY in an auction where the higher bid wins and the second bidder can’t look up the first bid.
         </p>
       </section>
       <div class="layout">
         <div class="left">
           <section class="card action" id="round-control" aria-labelledby="title" tabindex="-1">
-            <div class="band">
-              <span class="mini"><i class="dot"></i> ROUND CONTROL</span
-              ><span id="phase">Connecting</span>
-            </div>
+            <section class="tabletop" aria-label="Live auction table">
+              <div class="match">
+                <div class="hand" id="hand-alice">
+                  <div class="bid-card" aria-hidden="true">
+                    <span class="corner">A</span>
+                    <span class="card-symbol"></span>
+                    <span class="corner last">A</span>
+                  </div>
+                  <strong>Alice</strong>
+                  <span class="hand-status">Preparing round</span>
+                </div>
+                <div class="table-pot">
+                  <div class="chips" aria-hidden="true"><i></i><i></i></div>
+                  <strong id="table-amount">2 test CNPY</strong>
+                  <span id="table-pot-label">Prize at stake</span>
+                </div>
+                <div class="hand" id="hand-bob">
+                  <div class="bid-card" aria-hidden="true">
+                    <span class="corner">B</span>
+                    <span class="card-symbol"></span>
+                    <span class="corner last">B</span>
+                  </div>
+                  <strong>Bob</strong>
+                  <span class="hand-status">Preparing round</span>
+                </div>
+              </div>
+              <div class="table-outcome">
+                <p id="table-result" role="status">The higher score wins the pot.</p>
+                <a id="table-proof" target="_blank" rel="noopener noreferrer" hidden>Verify winner ↗</a>
+              </div>
+            </section>
             <div class="body">
               <h2 id="title" aria-live="polite">Connecting to the auction</h2>
               <p id="instruction">The demo is checking your wallets and looking for an open round.</p>
@@ -78,7 +104,6 @@
             <div class="amount"><span id="amount">—</span> <small>CNPY</small></div>
             <div class="terms"><span>Stake per player</span><strong>1 test CNPY</strong></div>
             <div class="terms"><span>Winner’s pot</span><strong>2 test CNPY</strong></div>
-            <div class="people" id="people"></div>
             <div id="payout"></div>
           </div>
         </aside>
@@ -104,7 +129,7 @@
             <small>03 / FHENIX</small>
             <h3>Reveal the winner</h3>
             <p>
-              Fhenix privately compares the scores and names the higher bidder, with ties going to Alice.
+              Fhenix names the higher bidder without exposing a score that rivals could use in their next auction (Alice wins ties).
             </p>
           </article>
           <article>

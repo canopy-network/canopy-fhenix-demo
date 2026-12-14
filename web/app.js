@@ -81,6 +81,7 @@ function scoreForm(slot, s) {
   const row = element('div', undefined, 'inputrow');
   row.append(input, element('button', 'Encrypt & submit'));
   form.append(label, row);
+  input.addEventListener('input', () => renderTable(s));
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (bidInFlight || pending) return;
@@ -92,6 +93,7 @@ function scoreForm(slot, s) {
     input.value = '';
     $('message').textContent = '';
     control(s);
+    renderTable(s);
     try {
       const { encryptBid } = await import('/crypto/encrypt.js');
       const encrypted = await encryptBid(score, s.players[slot], s.contract, (progress) => {
@@ -156,35 +158,30 @@ function control(s) {
   if (key === viewKey || pending) return;
   viewKey = key;
   controls.replaceChildren();
-  function describe(phase, title, text, label = 'status', key = title) {
+  function describe(title, text, label = 'status', key = title) {
     setStep((s.roundId || s.contract || '') + '/' + key, label);
-    $('phase').textContent = phase;
     $('title').textContent = title;
     $('instruction').textContent = text;
   }
   if ((done || !s.contract) && (s.funded || done)) {
     if (s.status === 'SETTLED')
       describe(
-        'Settled',
         s.winner + ' won 2 test CNPY',
         s.payout ? 'Open the receipt to see the prize land in ' + s.winner + '’s wallet.' : 'Canopy paid ' + s.winner + ' and the receipt is on its way.',
         s.payout ? null : 'receipt',
       );
     else if (s.status === 'FAILED')
       describe(
-        'Reverted',
         'Round opening failed',
         'Check the round creation receipt to see why the auction failed to open.', null,
       );
     else if (done)
       describe(
-        'Expired',
         s.status === 'REFUNDED' ? 'Canopy refunded the deposits' : 'The round expired',
         s.status === 'REFUNDED' ? 'Canopy returned each locked stake to the player who deposited it.' : 'Create a new round to give Alice and Bob another chance to play.', null,
       );
     else
       describe(
-        'Ready',
         'Create a live round',
         'Create a round where Alice and Bob can compete for a pot of 2 test CNPY.',
       );
@@ -199,7 +196,6 @@ function control(s) {
   if ((!s.contract || done) && !s.funded) {
     if (!done)
       describe(
-        'Awaiting gas',
         'Fund the demo wallet',
         'Send 0.003 Arbitrum Sepolia test ETH to this wallet to cover the round’s transaction fees.', 'balance',
       );
@@ -236,10 +232,10 @@ function control(s) {
   if (!s.status) {
     const { includedBlock } = s.opening || {};
     if (includedBlock == null) {
-      describe('Round creation', 'Confirming your round transaction',
+      describe('Confirming your round transaction',
         'Once Arbitrum records your round, Canopy can open the prize pot.', 'receipt');
     } else {
-      describe('Canopy escrow', 'Opening the escrow on Canopy',
+      describe('Opening the escrow on Canopy',
         'Alice can lock her stake as soon as Canopy opens the prize pot.', 'escrow');
     }
     const next = element('button', 'Lock 1 CNPY as Alice');
@@ -250,14 +246,13 @@ function control(s) {
     return;
   }
   if (s.status === 'OPEN' && s.roundPresent === false) {
-    describe('Arbitrum Sepolia', 'Waiting for the round to return',
+    describe('Waiting for the round to return',
       'If the round stays missing from Arbitrum, Canopy will return any locked stakes when it expires.', 'round');
     return;
   }
   if (s.deposits !== 3) {
     const slot = s.deposits & 1 ? 1 : 0;
     describe(
-      'Canopy escrow',
       'Lock ' + names[slot] + '’s stake',
       slot === 0 ? 'Lock 1 test CNPY from Alice’s wallet to start the prize pot.'
         : 'Add Bob’s 1 test CNPY to complete the pot and unlock bidding.',
@@ -275,7 +270,6 @@ function control(s) {
   }
   if (!s.active) {
     describe(
-      'Activating',
       'Both stakes are locked',
       'With 2 test CNPY in the pot, the auction is opening for private bids.', 'activation',
     );
@@ -284,15 +278,15 @@ function control(s) {
   if (bidInFlight) {
     const name = names[bidInFlight.slot];
     if (broadcast) {
-      describe('Bid broadcast', 'Confirming ' + name + '’s bid',
+      describe('Confirming ' + name + '’s bid',
         'Arbitrum is recording ' + name + '’s encrypted bid while the score stays private.', 'bid');
       controls.append(link('View bid on Arbiscan ↗', explorer + '/tx/' + bidHash));
     } else if (bidInFlight.stage === 'encrypting') {
-      describe('Browser encryption', 'Encrypting ' + name + '’s bid',
+      describe('Encrypting ' + name + '’s bid',
         'Your browser seals ' + name + '’s score so only the encrypted bid leaves your device.');
       if (bidInFlight.progress) controls.append(element('small', bidInFlight.progress));
     } else {
-      describe('Submitting bid', 'Sending ' + name + '’s encrypted bid',
+      describe('Sending ' + name + '’s encrypted bid',
         'The demo wallet is sending ' + name + '’s encrypted bid to Arbitrum.');
     }
     return;
@@ -300,7 +294,6 @@ function control(s) {
   if (!s.bids.every(Boolean)) {
     const slot = s.bids[0] ? 1 : 0;
     describe(
-      'Private bids',
       'Bid as ' + names[slot],
       s.bids[1 - slot] ? names[1 - slot] + '’s bid is sealed, so enter ' + names[slot] + '’s whole-number score and select Encrypt & submit.'
         : 'Enter a whole-number score for ' + names[slot] + ' and select Encrypt & submit.',
@@ -310,7 +303,6 @@ function control(s) {
   }
   if (!s.published) {
     describe(
-      'CoFHE computation',
       'Comparing the sealed bids',
       'Fhenix finds the higher bid without revealing either player’s score.', 'winner',
     );
@@ -319,14 +311,14 @@ function control(s) {
     const count = s.winnerConfirmations;
     const needed = s.requiredConfirmations;
     if (count === needed) {
-      describe('Settlement', 'Waiting for the Canopy payout',
+      describe('Waiting for the Canopy payout',
         'With five confirmations in, Canopy can pay ' + winner + ' the 2 test CNPY pot.', 'payout');
     } else {
       const title = count == null ? 'Checking the winner’s confirmations' : count + ' of ' + needed + ' confirmations';
       const remaining = needed - count;
       const detail = count == null ? 'The relayer is checking when Arbitrum recorded the win for ' + winner + '.'
         : 'After ' + remaining + (remaining === 1 ? ' more Arbitrum block' : ' more Arbitrum blocks') + ', the relayer can send the pot to ' + winner + '.';
-      describe('Settlement', title, detail, 'confirmation', 'confirmations');
+      describe(title, detail, 'confirmation', 'confirmations');
     }
   }
 }
@@ -391,32 +383,94 @@ function renderActivity(s) {
   $('evidence-note').textContent = s.payout?.evmEvidence || '';
 }
 
+// A typed score belongs only to the visible input; confirmed hands show the contract's public state.
+function renderTable(s) {
+  const table = document.querySelector('.tabletop');
+  const settled = s.status === 'SETTLED';
+  const closed = ['REFUNDED', 'EXPIRED', 'FAILED'].includes(s.status);
+  const open = s.status === 'OPEN';
+  const winner = settled ? s.winner : open && s.published && s.roundPresent !== false ? s.publishedWinner : null;
+  const pot = Number(Boolean(s.deposits & 1)) + Number(Boolean(s.deposits & 2));
+  const comparing = open && s.roundPresent !== false && !winner && s.bids.every(Boolean);
+  const justPaid = settled && winner && table.dataset.round === (s.roundId || s.contract) && table.dataset.stage !== 'paid';
+  table.dataset.round = s.roundId || s.contract || '';
+  table.dataset.stage = settled ? 'paid' : comparing ? 'compare' : 'play';
+  table.dataset.winner = winner || '';
+  table.style.setProperty('--chips', settled || open ? pot : 0);
+  $('table-amount').textContent = (settled || open ? pot : closed ? 0 : 2) + ' test CNPY';
+  $('table-pot-label').textContent = settled ? 'Paid to ' + winner : open ? 'In the pot' : closed ? 'In escrow' : 'Prize at stake';
+
+  for (const [slot, name] of names.entries()) {
+    const hand = $('hand-' + name.toLowerCase());
+    const amount = $('score' + slot)?.value || '';
+    const staked = Boolean(s.deposits & (1 << slot));
+    let face = 'empty', status = staked ? 'Stake locked' : 'Awaiting stake';
+    if (s.bids[slot]) {
+      face = 'sealed';
+      status = 'Bid sealed';
+    } else if (open && amount) {
+      face = 'draft';
+      status = 'On your screen';
+    } else if (bidInFlight?.slot === slot) {
+      face = 'sealing';
+      status = 'Sealing bid';
+    } else if (open && s.active) {
+      status = 'Awaiting bid';
+    }
+    if (closed) status = s.status === 'REFUNDED' && staked ? 'Stake returned' : 'Round closed';
+    hand.dataset.face = face;
+    hand.classList.toggle('won', name === winner);
+    hand.querySelector('.card-symbol').textContent = face === 'draft' ? amount : '';
+    const label = hand.querySelector('.hand-status');
+    if (s.bids[slot] && s.receipts['bid' + slot] && !closed) {
+      const url = explorer + '/tx/' + s.receipts['bid' + slot];
+      const title = 'Sealed bid ↗';
+      if (label.firstElementChild?.href !== url || label.textContent !== title) {
+        label.replaceChildren(link(title, url));
+      }
+    } else if (label.textContent !== status) {
+      label.textContent = status;
+    }
+  }
+
+  if (justPaid && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const coins = table.querySelector('.chips');
+    const from = coins.getBoundingClientRect();
+    const to = $('hand-' + winner.toLowerCase()).querySelector('.bid-card').getBoundingClientRect();
+    const dx = (to.left + to.width / 2) - (from.left + from.width / 2);
+    coins.animate([
+      { transform: 'translateX(0)', opacity: 1 },
+      { transform: 'translate(' + dx + 'px, -12px)', opacity: 0, offset: .8 },
+      { transform: 'translateX(0)', opacity: 0 },
+    ], { duration: 850, easing: 'ease-in-out' });
+  }
+
+  let caption = 'The higher score wins the pot.';
+  if (settled) caption = 'Anyone can verify ' + winner + ' won without seeing either score.';
+  else if (closed) caption = s.status === 'REFUNDED' ? 'Canopy returned the locked stakes.' : 'This round closed before payout.';
+  else if (open && s.roundPresent === false) caption = 'Waiting for the round to return to Arbitrum.';
+  else if (winner) caption = winner + ' won the comparison and Canopy is checking the result.';
+  else if (comparing) caption = 'Fhenix is comparing the two sealed bids.';
+  else if (open && s.bids.some(Boolean)) {
+    const first = s.bids[0] ? 0 : 1;
+    caption = names[1 - first] + ' can see that ' + names[first] + ' bid, but the amount stays sealed.';
+  } else if (open && pot === 2) caption = 'Two stakes in. The higher private score wins.';
+  else if (open && pot === 1) caption = 'One stake in. One more builds the pot.';
+  if ($('table-result').textContent !== caption) $('table-result').textContent = caption;
+  const publication = s.payout?.winnerPublicationHash || s.receipts.publication;
+  const proof = $('table-proof');
+  proof.hidden = !(winner && publication) || Boolean(s.payout?.evmEvidence);
+  if (!proof.hidden) proof.href = explorer + '/tx/' + publication;
+  else proof.removeAttribute('href');
+}
+
 function render(s) {
   control(s);
   const open = s.status === 'OPEN';
   const locked = open ? (s.deposits & 1) + ((s.deposits >> 1) & 1) : 0;
   $('amount-label').textContent = s.payout ? 'Paid to ' + s.winner : 'Currently locked';
   $('amount').textContent = s.payout ? cnpy(s.payout.potMicroCNPY) : String(locked);
-  $('people').replaceChildren(
-    ...names.map((name, i) => {
-      const row = element('div', undefined, 'player');
-      const locked = !!(s.deposits & (1 << i));
-      const status =
-        s.status === 'SETTLED'
-          ? name === s.winner
-            ? 'Received the pot'
-            : 'Round complete'
-          : s.status === 'REFUNDED' && locked
-            ? 'Stake returned'
-            : s.bids[i]
-              ? 'Bid sealed'
-              : locked
-                ? 'Stake locked'
-                : 'Awaiting stake';
-      row.append(element('strong', name), element('span', status));
-      return row;
-    }),
-  );
+  renderTable(s);
   renderActivity(s);
   renderPayout(s);
   if (s.relayError && !pending) $('message').textContent = 'Relayer retrying · ' + s.relayError;
@@ -464,7 +518,6 @@ async function refresh() {
     $('connection').textContent = 'Connection interrupted. Retrying automatically.';
     $('connection').hidden = false;
     if (!current) {
-      $('phase').textContent = 'Connection issue';
       $('title').textContent = 'Waiting for the demo server';
       $('instruction').textContent = 'The demo will reconnect automatically when the server responds.';
       $('connection').textContent = err.message;
