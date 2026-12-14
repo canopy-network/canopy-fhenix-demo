@@ -68,10 +68,10 @@ async function transaction(action, payload, progress) {
 function scoreForm(slot, s) {
   const form = element('form');
   const id = 'score' + slot;
-  const label = element('label', names[slot] + '’s private score');
+  const label = element('label', names[slot] + '’s score');
   label.htmlFor = id;
   const input = element('input');
-  input.type = 'password';
+  input.type = 'text';
   input.id = id;
   input.inputMode = 'numeric';
   input.autocomplete = 'off';
