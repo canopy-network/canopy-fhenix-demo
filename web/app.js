@@ -46,7 +46,7 @@ async function transaction(action, payload, progress) {
     $('message').textContent =
       action === 'create'
         ? 'Round creation sent to Arbitrum Sepolia.'
-        : action === 'confirm-payout' ? 'Confirmation-based payout selected for this round.' : 'Transaction confirmed.';
+        : 'Transaction confirmed.';
   } catch (err) {
     $('message').textContent = err.message;
   } finally {
@@ -120,7 +120,8 @@ function control(s) {
     broadcast ? bidHash : '',
     s.published,
     s.publishedWinner,
-    s.confirmedPayout,
+    s.winnerConfirmations,
+    s.requiredConfirmations,
     s.winner,
     !s.contract || done ? s.balance : '',
   ].join('/');
@@ -284,17 +285,13 @@ function control(s) {
       'Comparing the sealed bids',
       'Fhenix computes the winner bit. The relayer requests its signed decryption and publishes it on Arbitrum Sepolia.',
     );
-  } else if (s.confirmedPayout) {
-    describe('Canopy settlement', 'Paying the published winner',
-      'You selected payout on testnet confirmation. The relayer is settling the 2 test CNPY pot on Canopy.');
   } else {
-    const result = s.publishedWinner ? s.publishedWinner + ' won the comparison.' : 'The winner is published.';
-    describe('Settlement', 'Waiting for the finalized winner',
-      result + ' Canopy pays automatically once Arbitrum finalizes the result. For a faster demo, you can pay now using the confirmed result. That payout stands even if Arbitrum later reorganizes the block.');
-    if (s.publishedWinner) {
-      controls.append(button('Pay on testnet confirmation', () => transaction('confirm-payout',
-        () => ({ contract: s.contract, roundId: s.roundId }), 'Requesting Canopy payout…')));
-    }
+    const result = s.publishedWinner ? s.publishedWinner + ' won the comparison. ' : '';
+    const count = s.winnerConfirmations;
+    const needed = s.requiredConfirmations;
+    const title = count === needed ? 'Waiting for the Canopy payout'
+      : count == null ? 'Checking the winner’s confirmations' : count + ' of ' + needed + ' confirmations';
+    describe('Settlement', title, result + 'The publication block counts as one. After four more Arbitrum blocks, the relayer automatically submits the payout to Canopy.');
   }
   showStatusClock(controls);
 }
@@ -320,8 +317,9 @@ function renderPayout(s) {
     line.append(element('span', label), element('strong', value));
     return line;
   };
+  const policyLabels = { 'five-confirmations': '5 EVM confirmations', confirmed: 'Testnet confirmation', finalized: 'Finalized block' };
   panel.append(element('h3', s.winner + '’s payout'),
-    row('EVM result used', receipt.settlementPolicy === 'confirmed' ? 'Testnet confirmation' : 'Finalized block'),
+    row('EVM result used', policyLabels[receipt.settlementPolicy || 'finalized'] || 'Unknown policy'),
     row('Before settlement', cnpy(tx.before.microCNPY) + ' CNPY'),
     row('After settlement', cnpy(tx.after.microCNPY) + ' CNPY'),
     row('Pot paid', cnpy(receipt.potMicroCNPY) + ' CNPY'),

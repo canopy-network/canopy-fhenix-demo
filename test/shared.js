@@ -2,18 +2,17 @@ const assert = require('node:assert/strict');
 const hre = require('hardhat');
 const { Encryptable } = require('@cofhe/sdk');
 const { submitBid, publishWinner } = require('../client.cjs');
-const { finalizedRound, sourceKey, base64, relayStep, confirmedPayoutMemo } = require('../bridge.cjs');
+const { finalizedRound, sourceKey, base64, relayStep, payoutMemo } = require('../bridge.cjs');
 const { confirmsRound } = require('../rounds.cjs');
 
 describe('shared sealed rounds', function () {
-  it('opens and accepts bids at inclusion, then pays only from a finalized result', async function () {
+  it('opens and accepts bids at inclusion, then pays only after five canonical winner confirmations', async function () {
     const [operator, alice, bob] = await hre.ethers.getSigners();
     const shared = await hre.ethers.deployContract('SealedRounds');
     await shared.waitForDeployment();
     const rpc = hre.ethers.provider;
-    let checkpoint = await rpc.getBlock('latest');
     const provider = {
-      getBlock: tag => tag === 'finalized' ? checkpoint : rpc.getBlock(tag),
+      getBlock: tag => { assert.notEqual(tag, 'finalized'); return rpc.getBlock(tag); },
       send: (method, params) => rpc.send(method, params),
     };
     const salt = hre.ethers.id('early opening');
@@ -25,35 +24,36 @@ describe('shared sealed rounds', function () {
     const ledger = {
       height: async () => 1n,
       state: async () => state,
-      send: async (type, fields) => messages.push({ type, fields }),
+      send: async (type, fields, memo) => messages.push({ type, fields, memo }),
     };
     const aliceClient = await hre.cofhe.createClientWithBatteries(alice);
     const ctx = { config: { canopyNetwork: 1, canopyChain: 1 }, source, contract: shared,
       provider, roundId, ledger, getClient: () => aliceClient };
     assert.equal(await relayStep(ctx), 'waiting for round confirmation');
-    const creation = await (await shared.createRound(salt, players, players, 1, 1, 1000000, 1000)).wait();
+    await (await shared.createRound(salt, players, players, 1, 1, 1000000, 1000)).wait();
     assert.equal(await relayStep(ctx), 'opening escrow');
     const terms = { first: base64(alice.address), second: base64(bob.address), stake: '1000000', expiry: '1000' };
-    assert.deepEqual(messages, [{ type: 'openAuction', fields: terms }]);
+    assert.deepEqual(messages, [{ type: 'openAuction', fields: terms, memo: undefined }]);
     state = { status: 'OPEN', deposits: 3, terms: { ...terms, source: base64(source) } };
     assert.equal(await relayStep(ctx), 'bidding enabled');
     await submitBid(shared.connect(alice), aliceClient, 19n, roundId);
     await submitBid(shared.connect(bob), await hre.cofhe.createClientWithBatteries(bob), 27n, roundId);
+    const snapshot = await rpc.send('evm_snapshot', []);
     assert.equal(await relayStep(ctx), 'winner published');
-    assert.equal(await relayStep(ctx), 'waiting for result finality');
-    checkpoint = await rpc.getBlock(creation.blockNumber);
-    assert.equal(await relayStep(ctx), 'waiting for result finality');
-    assert.equal(messages.length, 1);
-    const fastMessages = [];
-    const fastLedger = { ...ledger, send: async (...args) => fastMessages.push(args) };
-    assert.equal(await relayStep({ ...ctx, ledger: fastLedger, confirmedPayout: true }), 'submitting winner');
-    assert.deepEqual(fastMessages, [['settleAuction', { winner: base64(bob.address),
-      finalizedBlock: base64((await rpc.getBlock('latest')).hash) }, confirmedPayoutMemo]]);
-    checkpoint = await rpc.getBlock('latest');
-    await rpc.send('evm_mine', []);
+    await rpc.send('hardhat_mine', ['0x3']);
+    assert.equal(await relayStep(ctx), 'waiting for winner confirmations');
+    assert.ok(await rpc.send('evm_revert', [snapshot]));
+    await rpc.send('hardhat_mine', ['0x6']);
+    assert.equal(await relayStep(ctx), 'winner published');
+    const publication = await rpc.getBlock('latest');
+    for (let count = 1; count < 5; count++) {
+      assert.equal(await relayStep(ctx), 'waiting for winner confirmations');
+      assert.equal(messages.length, 1);
+      await rpc.send('evm_mine', []);
+    }
     assert.equal(await relayStep(ctx), 'submitting winner');
-    assert.deepEqual(messages[1], { type: 'settleAuction', fields: {
-      winner: base64(bob.address), finalizedBlock: base64(checkpoint.hash),
+    assert.deepEqual(messages[1], { type: 'settleAuction', memo: payoutMemo, fields: {
+      winner: base64(bob.address), finalizedBlock: base64(publication.hash),
     } });
   });
 

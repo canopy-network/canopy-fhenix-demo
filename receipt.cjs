@@ -1,7 +1,14 @@
 // Reconstruct the payout from the two chains. This also works after a relayer restart.
-const { confirmedPayoutMemo } = require('./bridge.cjs');
+const { payoutMemo, payoutConfirmations } = require('./bridge.cjs');
 const { confirmsRound } = require('./rounds.cjs');
 const { hexlify } = require('ethers');
+
+function settlementPolicy(memo) {
+  if (memo === payoutMemo) return 'five-confirmations';
+  if (memo === 'Demo payout on EVM confirmation') return 'confirmed';
+  if (!memo) return 'finalized';
+  return 'unknown';
+}
 
 async function findSettlement(cfg, source, escrow) {
   const post = async (route, query) => {
@@ -37,7 +44,7 @@ async function findSettlement(cfg, source, escrow) {
       }
       // Canopy's historical state at H is the state used to execute block H.
       const [before, after] = await Promise.all([balance(height), balance(height + 1)]);
-      return { transactionHash: tx.txHash, blockHeight: height, settlementPolicy: tx.transaction.memo === confirmedPayoutMemo ? 'confirmed' : 'finalized', recipient: '0x' + winner,
+      return { transactionHash: tx.txHash, blockHeight: height, settlementPolicy: settlementPolicy(tx.transaction.memo), recipient: '0x' + winner,
         relayerFeeMicroCNPY: String(tx.transaction.fee), before, after };
     }
     if (pageNumber >= page.totalPages || !page.results?.length) throw Error('Awaiting indexed Canopy settlement.');
@@ -59,10 +66,11 @@ async function payoutReceipt({ config, source, contract, provider, ledger, round
   const proof = {
     evmChainId: String((await provider.getNetwork()).chainId),
     auction: address, ...(roundId ? { roundId, creationHash: openingHash } : { deploymentHash: openingHash }),
+    ...(policy === 'five-confirmations' ? { requiredConfirmations: payoutConfirmations } : {}),
     settlementPolicy: policy, resultBlock, resultBlockNumber: block?.number ?? null,
     potMicroCNPY: String(2n * BigInt(escrow.terms.stake)), canopy: settlement,
   };
-  if (policy === 'confirmed' && (!block || (await provider.getBlock(block.number))?.hash !== resultBlock)) {
+  if (policy !== 'finalized' && (!block || (await provider.getBlock(block.number))?.hash !== resultBlock)) {
     return { ...proof, evmEvidence: 'The recorded result block could not be verified on the current EVM chain.' };
   }
   const validOpening = roundId ? confirmsRound(contract, roundId, deployment)

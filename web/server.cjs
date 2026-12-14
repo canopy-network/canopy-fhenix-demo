@@ -18,7 +18,7 @@ const { arbSepolia } = require('@cofhe/sdk/chains');
 const { createCofheClient, createCofheConfig } = require('@cofhe/sdk/node');
 const { Ethers6Adapter } = require('@cofhe/sdk/adapters');
 const { payoutReceipt } = require('../receipt.cjs');
-const { relayStep, canopy, sourceKey, base64, confirmedRound, verifyTerms } = require('../bridge.cjs');
+const { payoutConfirmations, relayStep, canopy, sourceKey, base64, confirmedRound, verifyTerms } = require('../bridge.cjs');
 const artifact = require('../artifacts/contracts/SealedBid.sol/SealedBid.json');
 
 const { artifact: sharedArtifact, prepareRound, confirmsRound, readProgress, verifySharedCode } = require('../rounds.cjs');
@@ -72,7 +72,6 @@ function context(record = round) {
   return {
     config: cfg,
     source,
-    confirmedPayout: record.confirmedPayout === true,
     provider,
     roundId: record.roundId,
     contract: new Contract(record.address, record.roundId ? sharedArtifact.abi : artifact.abi, operator),
@@ -166,6 +165,13 @@ async function state() {
   const status = record?.failed
     ? 'FAILED'
     : escrow?.status || (record && BigInt(height) >= BigInt(record.expiry) ? 'EXPIRED' : null);
+  let winnerConfirmations = null;
+  if (status === 'OPEN' && progress.winner !== ZeroAddress && record.receipts.publication) {
+    const receipt = await provider.getTransactionReceipt(record.receipts.publication);
+    if (receipt?.status === 1 && (await provider.getBlock(receipt.blockNumber))?.hash === receipt.blockHash) {
+      winnerConfirmations = Math.max(0, Math.min(payoutConfirmations, block - receipt.blockNumber + 1));
+    }
+  }
   return {
     operator: operator.address,
     players: players.map((p) => p.address),
@@ -187,13 +193,13 @@ async function state() {
     winner: escrow?.winner ? roles[recipients.map(base64).indexOf(escrow.winner)] : null,
     published: progress.winner !== ZeroAddress,
     publishedWinner: progress.winner === ZeroAddress ? null : roles[recipients.map(base64).indexOf(base64(progress.winner))],
-    confirmedPayout: record?.confirmedPayout === true,
+    winnerConfirmations,
+    requiredConfirmations: payoutConfirmations,
     receipts: record?.receipts || {},
     payout: record && fs.existsSync(archivePath(recordId(record), '-receipt'))
       ? JSON.parse(fs.readFileSync(archivePath(recordId(record), '-receipt'))) : null,
     relayMessage,
     relayError,
-    finalizedBlock: !record?.confirmedPayout && escrow?.finalizedBlock ? '0x' + Buffer.from(escrow.finalizedBlock, 'base64').toString('hex') : null,
     resultBlock: escrow?.finalizedBlock
       ? '0x' + Buffer.from(escrow.finalizedBlock, 'base64').toString('hex')
       : null,
@@ -233,14 +239,6 @@ async function act(action, data) {
     throw Error('Refresh to select a current participant.');
   if (s.status !== 'OPEN' || BigInt(s.height) >= BigInt(round.expiry))
     throw Error('Wait for an open Canopy escrow.');
-  if (action === 'confirm-payout') {
-    if (!s.publishedWinner || !s.active || s.deposits !== 3 || !s.bids.every(Boolean))
-      throw Error('Wait for the auction contract to publish the winner.');
-    round.confirmedPayout = true;
-    save();
-    await tick();
-    return;
-  }
   const slot = data.slot;
   if (![0, 1].includes(slot)) throw Error('Select a current participant.');
   const { source, contract, ledger: escrowLedger } = context();
@@ -348,7 +346,7 @@ http
       const receiptRoute = /^\/api\/receipts\/(0x[a-fA-F0-9]{40})$/.exec(url);
       if (req.method === 'GET' && receiptRoute) return json(res, 200, await readReceipt(receiptRoute[1]));
       if (req.method === 'GET' && url === '/api/state') return json(res, 200, { ...await state(), uiRevision: uiRevision() });
-      if (req.method === 'POST' && ['/api/create', '/api/join', '/api/bid', '/api/confirm-payout'].includes(url)) {
+      if (req.method === 'POST' && ['/api/create', '/api/join', '/api/bid'].includes(url)) {
         if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json')
           return json(res, 403, { error: 'Use the demo interface.' });
         let body = '';
