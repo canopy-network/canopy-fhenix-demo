@@ -7,7 +7,7 @@ Run a two-player contest on your own computer. Alice and Bob each lock **1 test 
 Use macOS or Linux with Bash, Git, Make, Go 1.26+, Python 3 and Node.js 22.12+ or 24 with npm. On minimal Linux images, install procps so the upstream plugin launcher can check its child process with `ps -p`. Allow the first setup to download and build Canopy and its bundled wallet and explorer. Canopy uses a single plugin socket per host. Start this on a machine with that socket available.
 
 ```sh
-git clone https://github.com/andrewnguyen22/canopy-fhenix-demo.git
+git clone https://github.com/canopy-network/canopy-fhenix-demo.git
 cd canopy-fhenix-demo
 npm ci
 npm run setup
