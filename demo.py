@@ -12,7 +12,15 @@ import time
 import urllib.request
 
 APP = Path(__file__).resolve().parent
-ROOT = APP / ".cache" / "canopy"
+ROOT = APP / ".cache" / "canopy-core"
+PLUGIN = APP / "canopy-plugin"
+
+
+def build_plugin():
+    # The stock Canopy launcher searches for go-plugin alongside its pluginctl.sh.
+    subprocess.run(["go", "build", "-o", str(ROOT / "plugin/go/go-plugin"), "."], cwd=PLUGIN, check=True)
+    subprocess.run(["go", "build", "-o", str(APP / "auction-sign"), "./cmd/auction-sign"],
+                   cwd=PLUGIN, check=True)
 
 
 def local_ports(count):
@@ -31,7 +39,7 @@ def local_ports(count):
 def canopy_binary():
     binary = shutil.which(os.environ.get("CANOPY_BIN", str(ROOT / "canopy")))
     if not binary:
-        raise SystemExit("Run npm run setup to build the pinned Canopy fork.")
+        raise SystemExit("Run npm run setup to build Canopy and the bundled escrow plugin.")
     return binary
 
 
@@ -122,8 +130,7 @@ def run(directory):
 
 
 if __name__ == "__main__":
-    subprocess.run(["go", "build", "-o", "go-plugin", "."], cwd=ROOT / "plugin/go", check=True)
-    subprocess.run(["go", "build", "-o", str(APP / "auction-sign"), "./cmd/auction-sign"],
-                   cwd=ROOT / "plugin/go", check=True)
+    canopy_binary()
+    build_plugin()
     with tempfile.TemporaryDirectory(prefix="canopy-auction-") as temp:
         run(Path(temp))

@@ -20,7 +20,7 @@ Leave the node running. In another terminal in the same directory, run:
 npm run web
 ```
 
-Open **http://127.0.0.1:4173**. Both services run on your machine. The setup script checks out a pinned revision of the escrow plugin on the maintainer’s Canopy fork. [Pinned Canopy implementation](https://github.com/andrewnguyen22/canopy/tree/ef4dd977b7444a7dfcf8f7cfda6bf5a936956b14/plugin/go)
+Open **http://127.0.0.1:4173**. Both services run on your machine. Setup fetches the official Canopy node at a pinned revision and builds the escrow plugin and transaction signer from this repository. [Bundled plugin and signer](./canopy-plugin) · [Pinned upstream Canopy node](https://github.com/canopy-network/canopy/tree/1c37b13eb4658cd6f6857740ac9d069ed48fcbbe)
 
 ## Try a round
 
@@ -43,7 +43,7 @@ Wallets and round data are stored under the ignored `.cache/` directory. Preserv
 - `npm run compile` builds the live application contract. `npm run web` uses that build and the real CoFHE browser SDK.
 - `npm test` also builds a separate Hardhat test environment with mock CoFHE contracts. It checks comparison, ties, input permissions and publication signatures.
 - `python3 demo.py` starts a disposable Canopy chain for local payout and refund integration tests after setup. Stop the persistent Canopy node first to free its plugin socket.
-- `make -C .cache/canopy/plugin/go test` tests the Go escrow plugin.
+- `(cd canopy-plugin && go test ./...)` tests the Go escrow plugin.
 
 The contract, relay and browser code are in this repository. The CLI in `auction.cjs` supports separate signer files and the public terms in `round.example.json`. The Canopy database holds the custom escrow records; its JSON genesis export omits them.
 

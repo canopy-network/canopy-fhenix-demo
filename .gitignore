@@ -1,7 +1,8 @@
 artifacts/
 cache/
 cofhe-mocks/
-auction-sign
+/auction-sign
+/canopy-plugin/go-plugin
 round.local.json
 *.key
 node_modules/
