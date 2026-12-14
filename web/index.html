@@ -39,14 +39,18 @@
             <div class="body">
               <h2 id="title" aria-live="polite">Connecting to the auction</h2>
               <p id="instruction">Reading the public testnet and your local Canopy node.</p>
+              <div id="status-clock" class="timing" role="timer">
+                <strong id="check-countdown">Checking round status…</strong>
+                <span id="step-elapsed"></span>
+              </div>
               <div id="controls"></div>
+              <p id="message" role="status"></p>
+              <p id="connection" role="status" hidden></p>
               <details class="signers" open>
                 <summary>Who signs this round?</summary>
                 <p>You play both Alice and Bob. This installation has its own gas wallet and two bidder wallets. They sign locally, and your browser encrypts each bid before submission.</p>
                 <p>Canopy trusts the local relayer to report the EVM winner. The relayer could name either player. You can stake after Arbitrum includes the round. If the round disappears in a chain reorganization and no payout reaches Canopy, Canopy returns each deposit at expiry.</p>
               </details>
-              <p id="message" role="status"></p>
-              <p id="connection" role="status" hidden></p>
             </div>
           </section>
           <section class="card lab">
@@ -70,6 +74,7 @@
                   /><button class="light" id="previewButton" disabled>Encrypt preview</button>
                 </div>
               </form>
+              <p id="preview-clock" class="timing" role="timer" hidden></p>
               <div id="proof" role="status"></div>
               <p id="preview-guide" hidden><a href="#round-control">Go to Round Control ↑</a></p>
             </div>

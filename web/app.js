@@ -2,7 +2,14 @@ const $ = (id) => document.getElementById(id);
 const names = ['Alice', 'Bob'];
 const explorer = 'https://sepolia.arbiscan.io';
 let bidInFlight = null;
+const requestTimeout = 15000;
 let nextPollAt = 0;
+let pollStarted = 0;
+let stepStarted = Date.now();
+let stepKey = 'connecting';
+let checkLabel = 'status';
+let previewStarted = 0;
+let previewProgress = '';
 let current,
   pending = false,
   viewKey = '',
@@ -30,7 +37,7 @@ function link(label, href, className) {
 async function api(action, body) {
   const options = body
     ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-    : { signal: AbortSignal.timeout(15000) };
+    : { signal: AbortSignal.timeout(requestTimeout) };
   const response = await fetch('/api/' + action, options);
   const result = await response.json();
   if (!response.ok) throw Error(result.error || 'Request failed.');
@@ -38,21 +45,26 @@ async function api(action, body) {
 }
 async function transaction(action, payload, progress) {
   if (pending) return;
-  pending = true;
+  const request = { action, body: payload() };
+  pending = request;
+  setStep(action + (request.body.slot ?? ''), action === 'create' ? 'round' : 'deposit');
   $('message').textContent = progress;
   for (const b of $('controls').querySelectorAll('button,input')) b.disabled = true;
   try {
-    await api(action, await payload());
+    await api(action, request.body);
+    if (pending !== request) return;
     $('message').textContent =
       action === 'create'
         ? 'Round creation sent to Arbitrum Sepolia.'
         : 'Transaction confirmed.';
   } catch (err) {
-    $('message').textContent = err.message;
+    if (pending === request) $('message').textContent = err.message;
   } finally {
-    pending = false;
-    viewKey = '';
-    await refresh();
+    if (pending === request) {
+      pending = false;
+      viewKey = '';
+      await refresh();
+    }
   }
 }
 function scoreForm(slot, s) {
@@ -75,7 +87,7 @@ function scoreForm(slot, s) {
     e.preventDefault();
     if (bidInFlight || pending) return;
     const attempt = { slot, round: s.roundId || s.contract, stage: 'encrypting',
-      started: Date.now(), previousHash: s.receipts['bid' + slot] };
+      previousHash: s.receipts['bid' + slot] };
     bidInFlight = attempt;
     nextPollAt = Math.min(nextPollAt, Date.now() + 3000);
     const score = input.value;
@@ -84,7 +96,12 @@ function scoreForm(slot, s) {
     control(s);
     try {
       const { encryptBid } = await import('/crypto/encrypt.js');
-      const encrypted = await encryptBid(score, s.players[slot], s.contract);
+      const encrypted = await encryptBid(score, s.players[slot], s.contract, (progress) => {
+        if (bidInFlight === attempt) {
+          attempt.progress = progress;
+          if (current) control(current);
+        }
+      });
       if (bidInFlight !== attempt) return;
       attempt.stage = 'sending';
       if (current) control(current);
@@ -104,6 +121,17 @@ function control(s) {
   if (bidInFlight && (done || bidInFlight.round !== (s.roundId || s.contract) || s.bids[bidInFlight.slot])) {
     bidInFlight = null;
   }
+  if (pending) {
+    const body = pending.body;
+    const round = s.roundId || s.contract;
+    const observed = pending.action === 'create' ? round && round !== body.previousRound
+      : round !== (body.roundId || body.contract) || done || (s.deposits & (1 << body.slot));
+    if (observed) {
+      pending = false;
+      $('message').textContent = '';
+      viewKey = '';
+    }
+  }
   const bidHash = bidInFlight && s.receipts['bid' + bidInFlight.slot];
   const broadcast = bidHash && bidHash !== bidInFlight.previousHash;
   const key = [
@@ -113,10 +141,13 @@ function control(s) {
     s.status,
     s.opening?.includedBlock,
     s.roundPresent,
+    s.contract && !s.status && s.opening?.includedBlock == null ? s.block : null,
     s.deposits,
     s.active,
     s.bids.join(),
     bidInFlight?.stage,
+    bidInFlight?.progress,
+    Boolean(s.payout),
     broadcast ? bidHash : '',
     s.published,
     s.publishedWinner,
@@ -128,7 +159,8 @@ function control(s) {
   if (key === viewKey || pending) return;
   viewKey = key;
   controls.replaceChildren();
-  function describe(phase, title, text) {
+  function describe(phase, title, text, label = 'status', key = title) {
+    setStep((s.roundId || s.contract || '') + '/' + key, label);
     $('phase').textContent = phase;
     $('title').textContent = title;
     $('instruction').textContent = text;
@@ -138,19 +170,20 @@ function control(s) {
       describe(
         'Settled',
         s.winner + ' won 2 test CNPY',
-        'Canopy committed the payout. Both bid values remain private.',
+        s.payout ? 'Canopy committed the payout. Both bid values remain private.' : 'Canopy committed the payout. Reading the settlement receipt.',
+        s.payout ? null : 'receipt',
       );
     else if (s.status === 'FAILED')
       describe(
         'Reverted',
         'Round opening failed',
-        'The EVM did not confirm the round opening. The receipt contains the transaction details.',
+        'The EVM did not confirm the round opening. The receipt contains the transaction details.', null,
       );
     else if (done)
       describe(
         'Expired',
         s.status === 'REFUNDED' ? 'Canopy refunded the deposits' : 'The round expired',
-        'The Canopy settlement deadline has passed.',
+        'The Canopy settlement deadline has passed.', null,
       );
     else
       describe(
@@ -171,8 +204,9 @@ function control(s) {
       describe(
         'Awaiting gas',
         'Fund the demo wallet',
-        'Send 0.003 test ETH on Arbitrum Sepolia to cover round creation and both players’ gas. This screen updates when it arrives.',
+        'Send 0.003 test ETH on Arbitrum Sepolia to cover round creation and both players’ gas. This screen updates when it arrives.', 'balance',
       );
+    if (done) setStep('funding', 'balance');
     const panel = element('div', undefined, 'address');
     panel.append(
       element(
@@ -205,12 +239,12 @@ function control(s) {
   if (!s.status) {
     const { includedBlock } = s.opening || {};
     if (includedBlock == null) {
-      describe('Round creation', 'Waiting for Arbitrum Sepolia',
-        'Your round transaction has been sent. Alice can lock her stake once Arbitrum includes the transaction and Canopy opens the escrow.');
+      describe('Round creation', 'Confirming your round transaction',
+        'The relayer is looking for your transaction in an Arbitrum Sepolia block. The latest reported block is ' + s.block.toLocaleString() + '.', 'receipt');
     } else {
       describe('Canopy escrow', 'Opening the escrow on Canopy',
         'Arbitrum included your round in block ' + includedBlock.toLocaleString() +
-        '. Alice’s button unlocks when Canopy confirms the escrow.');
+        '. Alice’s button unlocks when Canopy confirms the escrow.', 'escrow');
     }
     const next = element('button', 'Lock 1 CNPY as Alice');
     next.type = 'button';
@@ -221,7 +255,7 @@ function control(s) {
   }
   if (s.status === 'OPEN' && s.roundPresent === false) {
     describe('Arbitrum Sepolia', 'Waiting for the round to return',
-      'Canopy has opened the escrow, but the round is missing from the current Arbitrum chain. If it stays missing, Canopy refunds any locked stakes at expiry.');
+      'Canopy has opened the escrow, but the round is missing from the current Arbitrum chain. If it stays missing, Canopy refunds any locked stakes at expiry.', 'round');
     return;
   }
   if (s.deposits !== 3) {
@@ -248,7 +282,7 @@ function control(s) {
     describe(
       'Activating',
       'Both stakes are locked',
-      'The operator is enabling encrypted bidding on the EVM contract.',
+      'The operator is enabling encrypted bidding on the EVM contract.', 'activation',
     );
     return;
   }
@@ -256,16 +290,15 @@ function control(s) {
     const name = names[bidInFlight.slot];
     if (broadcast) {
       describe('Bid broadcast', 'Confirming ' + name + '’s bid',
-        'Your encrypted bid has been sent. This panel advances when the auction contract records it.');
+        'Your encrypted bid has been sent. This panel advances when the auction contract records it.', 'bid');
       controls.append(link('View bid on Arbiscan ↗', explorer + '/tx/' + bidHash));
     } else if (bidInFlight.stage === 'encrypting') {
       describe('Browser encryption', 'Encrypting ' + name + '’s bid',
-        'Your browser encrypts the score and requests a signed ciphertext handle from Fhenix.');
+        bidInFlight.progress || 'Your browser encrypts the score and requests a signed ciphertext handle from Fhenix.');
     } else {
       describe('Submitting bid', 'Sending ' + name + '’s encrypted bid',
         'The local signer checks the bidder’s gas balance and sends the ciphertext to Arbitrum Sepolia.');
     }
-    showStatusClock(controls);
     return;
   }
   if (!s.bids.every(Boolean)) {
@@ -283,17 +316,23 @@ function control(s) {
     describe(
       'CoFHE computation',
       'Comparing the sealed bids',
-      'Fhenix computes the winner bit. The relayer requests its signed decryption and publishes it on Arbitrum Sepolia.',
+      'Fhenix computes the winner bit. The relayer requests its signed decryption and publishes it on Arbitrum Sepolia.', 'winner',
     );
   } else {
     const result = s.publishedWinner ? s.publishedWinner + ' won the comparison. ' : '';
     const count = s.winnerConfirmations;
     const needed = s.requiredConfirmations;
-    const title = count === needed ? 'Waiting for the Canopy payout'
-      : count == null ? 'Checking the winner’s confirmations' : count + ' of ' + needed + ' confirmations';
-    describe('Settlement', title, result + 'The publication block counts as one. After four more Arbitrum blocks, the relayer automatically submits the payout to Canopy.');
+    if (count === needed) {
+      describe('Settlement', 'Waiting for the Canopy payout',
+        result + 'All five confirmations are in. The relayer submits the payout automatically.', 'payout');
+    } else {
+      const title = count == null ? 'Checking the winner’s confirmations' : count + ' of ' + needed + ' confirmations';
+      const remaining = needed - count;
+      const detail = count == null ? 'The relayer is checking the winner’s publication block.'
+        : remaining + (remaining === 1 ? ' more Arbitrum block' : ' more Arbitrum blocks') + ' needed before payout.';
+      describe('Settlement', title, result + detail, 'confirmation', 'confirmations');
+    }
   }
-  showStatusClock(controls);
 }
 const cnpy = micro => {
   const value = BigInt(micro);
@@ -374,25 +413,36 @@ function render(s) {
   $('previewButton').disabled = previewing;
   if (s.relayError && !pending) $('message').textContent = 'Relayer retrying · ' + s.relayError;
 }
-function showStatusClock(controls) {
-  const clock = element('p');
-  clock.id = 'status-clock';
-  controls.append(clock);
+function setStep(key, label) {
+  if (key !== stepKey) stepStarted = Date.now();
+  stepKey = key;
+  checkLabel = label;
   updateStatusClock();
 }
 
 function updateStatusClock() {
-  const clock = $('status-clock');
-  if (!clock) return;
-  const elapsed = bidInFlight ? Math.floor((Date.now() - bidInFlight.started) / 1000) + 's elapsed · ' : '';
-  const seconds = Math.max(0, Math.ceil((nextPollAt - Date.now()) / 1000));
-  clock.textContent = elapsed + (polling || !seconds
-    ? 'Checking round status…' : 'Next status check in ' + seconds + 's');
+  const now = Date.now();
+  const disconnected = !$('connection').hidden;
+  const label = disconnected ? 'connection' : checkLabel;
+  $('status-clock').hidden = !label;
+  if (label) {
+    const deadline = polling ? pollStarted + requestTimeout : nextPollAt;
+    const seconds = Math.max(0, Math.ceil((deadline - now) / 1000));
+    $('check-countdown').textContent = polling
+      ? 'Checking ' + label + ' · request timeout in ' + seconds + 's'
+      : 'Next ' + label + ' check in ' + seconds + 's';
+    $('step-elapsed').textContent = Math.floor((now - stepStarted) / 1000) + 's on this step';
+  }
+  if (previewing) {
+    $('preview-clock').textContent = previewProgress + ' · ' + Math.floor((now - previewStarted) / 1000) + 's elapsed';
+  }
 }
 
 async function refresh() {
   if (polling) return;
   polling = true;
+  pollStarted = Date.now();
+  updateStatusClock();
   try {
     const state = await api('state');
     const hasDraft = Array.from(document.querySelectorAll('input')).some(input => input.value !== '');
@@ -415,7 +465,7 @@ async function refresh() {
     }
   } finally {
     polling = false;
-    nextPollAt = Date.now() + (bidInFlight || current?.status === 'OPEN' ? 3000 : 6000);
+    nextPollAt = Date.now() + (checkLabel || pending ? 3000 : 6000);
     updateStatusClock();
   }
 }
@@ -424,12 +474,19 @@ $('preview').onsubmit = async (e) => {
   if (!current || previewing) return;
   const { players, previewContract } = current;
   previewing = true;
+  previewStarted = Date.now();
+  previewProgress = 'Connecting to Fhenix · 5 encryption stages left';
+  $('preview-clock').hidden = false;
+  updateStatusClock();
   $('previewButton').disabled = true;
   $('preview-guide').hidden = true;
   $('proof').textContent = 'Encrypting locally and contacting the Fhenix verifier…';
   try {
     const { encryptBid } = await import('/crypto/encrypt.js');
-    const result = await encryptBid($('sample').value, players[0], previewContract);
+    const result = await encryptBid($('sample').value, players[0], previewContract, (progress) => {
+      previewProgress = progress;
+      updateStatusClock();
+    });
     $('sample').value = '';
     $('proof').replaceChildren(
       element('small', 'Practice score encrypted'),
@@ -441,6 +498,7 @@ $('preview').onsubmit = async (e) => {
     $('proof').textContent = 'Encryption failed · ' + err.message;
   } finally {
     previewing = false;
+    $('preview-clock').hidden = true;
     $('previewButton').disabled = !current;
   }
 };

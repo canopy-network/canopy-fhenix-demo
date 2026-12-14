@@ -259,12 +259,22 @@ code,
   font-weight: bold;
   margin-bottom: 4px;
 }
-#status-clock {
-  color: var(--muted);
-  font-size: 13px;
+.timing:not([hidden]) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 10px 12px;
+  margin: 0 0 14px;
+  border-left: 3px solid var(--green);
+  background: #edf3e8;
+  color: var(--ink);
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
-  margin: 8px 0 0;
 }
+#step-elapsed { color: var(--muted); }
+#preview-clock:not([hidden]) { margin-top: 12px; }
 #message:empty {
   display: none;
 }
