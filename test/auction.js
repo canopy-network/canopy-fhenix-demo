@@ -88,40 +88,46 @@ describe('sealed comparison', function () {
     }
     return { ctx, ledger, players, auction, first, second, join, creation };
   }
-  it('locks both deposits and pays the verified final winner once', async function () {
-    const { ctx, ledger, players, auction, first, second, join, creation } = await setup(150n);
-    const before = await Promise.all(players.map(balance));
-    await join(0); await join(1);
-    assert.deepEqual(await Promise.all(players.map(balance)), before.map(n => n - 60000n));
-    assert.equal(await relayStep(ctx), 'bidding enabled');
-    await submitBid(auction.connect(first), await client(first), 19n, ctx.roundId);
-    await submitBid(auction.connect(second), await client(second), 27n, ctx.roundId);
-    assert.equal(await relayStep(ctx), 'winner published');
-    assert.equal(await relayStep(ctx), 'submitting winner');
-    await until(async () => (await ledger.state()).status === 'SETTLED');
-    assert.equal(await relayStep(ctx), 'SETTLED');
-    assert.deepEqual(await Promise.all(players.map(balance)), [before[0] - 60000n, before[1] + 40000n]);
-    const config = { ...cfg, players: { relay: ledger.address() } };
-    let proof;
-    await until(async () => {
-      const settlement = await ledger.state();
-      if (!settlement?.finalizedBlock) return false;
-      try { proof = await payoutReceipt({ ...ctx, config }, creation.hash); }
-      catch (err) {
-        if (/Awaiting (indexed|the post-settlement)/.test(err.message)) return false;
-        throw err;
-      }
-      return true;
+  for (const policy of ['finalized', 'confirmed']) {
+    it('pays the verified winner once and records ' + policy + ' settlement', async function () {
+      const { ctx, ledger, players, auction, first, second, join, creation } = await setup(150n);
+      const before = await Promise.all(players.map(balance));
+      await join(0); await join(1);
+      assert.deepEqual(await Promise.all(players.map(balance)), before.map(n => n - 60000n));
+      assert.equal(await relayStep(ctx), 'bidding enabled');
+      await submitBid(auction.connect(first), await client(first), 19n, ctx.roundId);
+      await submitBid(auction.connect(second), await client(second), 27n, ctx.roundId);
+      assert.equal(await relayStep(ctx), 'winner published');
+      ctx.confirmedPayout = policy === 'confirmed';
+      assert.equal(await relayStep(ctx), 'submitting winner');
+      await until(async () => (await ledger.state()).status === 'SETTLED');
+      assert.equal(await relayStep(ctx), 'SETTLED');
+      assert.deepEqual(await Promise.all(players.map(balance)), [before[0] - 60000n, before[1] + 40000n]);
+      const config = { ...cfg, players: { relay: ledger.address() } };
+      let proof;
+      await until(async () => {
+        const settlement = await ledger.state();
+        if (!settlement?.finalizedBlock) return false;
+        try { proof = await payoutReceipt({ ...ctx, config }, creation.hash); }
+        catch (err) {
+          if (/Awaiting (indexed|the post-settlement)/.test(err.message)) return false;
+          throw err;
+        }
+        return true;
+      });
+      assert.equal(proof.settlementPolicy, policy);
+      assert.equal(proof.resultBlock, hre.ethers.hexlify(Buffer.from((await ledger.state()).finalizedBlock, 'base64')));
+      assert.equal(proof.finalizedBlock, policy === 'confirmed' ? undefined : proof.resultBlock);
+      assert.equal(proof.roundId, ctx.roundId);
+      assert.equal(proof.creationHash, creation.hash);
+      assert.equal(proof.canopy.before.microCNPY, String(before[1] - 60000n));
+      assert.equal(proof.canopy.after.microCNPY, String(before[1] + 40000n));
+      assert.equal(proof.canopy.relayerFeeMicroCNPY, cfg.fee);
+      assert.match(proof.canopy.transactionHash, /^[0-9a-f]{64}$/);
+      const published = await ctx.provider.getTransactionReceipt(proof.winnerPublicationHash);
+      assert.equal(published.to, await auction.getAddress());
     });
-    assert.equal(proof.roundId, ctx.roundId);
-    assert.equal(proof.creationHash, creation.hash);
-    assert.equal(proof.canopy.before.microCNPY, String(before[1] - 60000n));
-    assert.equal(proof.canopy.after.microCNPY, String(before[1] + 40000n));
-    assert.equal(proof.canopy.relayerFeeMicroCNPY, cfg.fee);
-    assert.match(proof.canopy.transactionHash, /^[0-9a-f]{64}$/);
-    const published = await ctx.provider.getTransactionReceipt(proof.winnerPublicationHash);
-    assert.equal(published.to, await auction.getAddress());
-  });
+  }
   it('refunds partial and fully funded auctions sharing an expiry with the relay stopped', async function () {
     const partial = await setup(18n);
     const expiry = (await partial.auction.getRound(partial.ctx.roundId)).expiry;

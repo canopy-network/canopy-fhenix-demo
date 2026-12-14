@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const hre = require('hardhat');
 const { Encryptable } = require('@cofhe/sdk');
 const { submitBid, publishWinner } = require('../client.cjs');
-const { finalizedRound, sourceKey, base64, relayStep } = require('../bridge.cjs');
+const { finalizedRound, sourceKey, base64, relayStep, confirmedPayoutMemo } = require('../bridge.cjs');
 const { confirmsRound } = require('../rounds.cjs');
 
 describe('shared sealed rounds', function () {
@@ -44,6 +44,11 @@ describe('shared sealed rounds', function () {
     checkpoint = await rpc.getBlock(creation.blockNumber);
     assert.equal(await relayStep(ctx), 'waiting for result finality');
     assert.equal(messages.length, 1);
+    const fastMessages = [];
+    const fastLedger = { ...ledger, send: async (...args) => fastMessages.push(args) };
+    assert.equal(await relayStep({ ...ctx, ledger: fastLedger, confirmedPayout: true }), 'submitting winner');
+    assert.deepEqual(fastMessages, [['settleAuction', { winner: base64(bob.address),
+      finalizedBlock: base64((await rpc.getBlock('latest')).hash) }, confirmedPayoutMemo]]);
     checkpoint = await rpc.getBlock('latest');
     await rpc.send('evm_mine', []);
     assert.equal(await relayStep(ctx), 'submitting winner');

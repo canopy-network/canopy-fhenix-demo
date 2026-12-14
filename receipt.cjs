@@ -1,4 +1,5 @@
 // Reconstruct the payout from the two chains. This also works after a relayer restart.
+const { confirmedPayoutMemo } = require('./bridge.cjs');
 const { confirmsRound } = require('./rounds.cjs');
 const { hexlify } = require('ethers');
 
@@ -36,7 +37,7 @@ async function findSettlement(cfg, source, escrow) {
       }
       // Canopy's historical state at H is the state used to execute block H.
       const [before, after] = await Promise.all([balance(height), balance(height + 1)]);
-      return { transactionHash: tx.txHash, blockHeight: height, recipient: '0x' + winner,
+      return { transactionHash: tx.txHash, blockHeight: height, settlementPolicy: tx.transaction.memo === confirmedPayoutMemo ? 'confirmed' : 'finalized', recipient: '0x' + winner,
         relayerFeeMicroCNPY: String(tx.transaction.fee), before, after };
     }
     if (pageNumber >= page.totalPages || !page.results?.length) throw Error('Awaiting indexed Canopy settlement.');
@@ -47,17 +48,27 @@ async function findSettlement(cfg, source, escrow) {
 async function payoutReceipt({ config, source, contract, provider, ledger, roundId }, openingHash) {
   const escrow = await ledger.state();
   if (escrow?.status !== 'SETTLED') throw Error('Awaiting committed Canopy payout.');
-  const finalizedBlock = hexlify(Buffer.from(escrow.finalizedBlock, 'base64'));
+  const resultBlock = hexlify(Buffer.from(escrow.finalizedBlock, 'base64'));
   const winner = hexlify(Buffer.from(escrow.winner, 'base64'));
   const [deployment, block, settlement] = await Promise.all([
-    provider.getTransactionReceipt(openingHash), provider.getBlock(finalizedBlock),
+    provider.getTransactionReceipt(openingHash), provider.getBlock(resultBlock),
     findSettlement(config, source, escrow),
   ]);
   const address = await contract.getAddress();
+  const policy = settlement.settlementPolicy;
+  const proof = {
+    evmChainId: String((await provider.getNetwork()).chainId),
+    auction: address, ...(roundId ? { roundId, creationHash: openingHash } : { deploymentHash: openingHash }),
+    settlementPolicy: policy, resultBlock, resultBlockNumber: block?.number ?? null,
+    potMicroCNPY: String(2n * BigInt(escrow.terms.stake)), canopy: settlement,
+  };
+  if (policy === 'confirmed' && (!block || (await provider.getBlock(block.number))?.hash !== resultBlock)) {
+    return { ...proof, evmEvidence: 'The recorded result block could not be verified on the current EVM chain.' };
+  }
   const validOpening = roundId ? confirmsRound(contract, roundId, deployment)
     : deployment?.contractAddress?.toLowerCase() === address.toLowerCase();
   if (!validOpening || !block || deployment.blockNumber > block.number) {
-    throw Error('Could not verify the round opening and finalized result block.');
+    throw Error('Could not verify the round opening and result block.');
   }
   const filter = roundId ? contract.filters.Result(roundId, winner) : contract.filters.Result(winner);
   for (let end = block.number; end >= deployment.blockNumber;) {
@@ -65,18 +76,14 @@ async function payoutReceipt({ config, source, contract, provider, ledger, round
     const events = await contract.queryFilter(filter, start, end);
     if (events.length) {
       const event = events[0];
-      const stake = BigInt(escrow.terms.stake);
       return {
-        evmChainId: String((await provider.getNetwork()).chainId),
-        auction: address, ...(roundId ? { roundId, creationHash: openingHash } : { deploymentHash: openingHash }),
-        winnerPublicationHash: event.transactionHash,
-        publicationBlock: event.blockNumber, finalizedBlock, finalizedBlockNumber: block.number,
-        potMicroCNPY: String(2n * stake), canopy: settlement,
+        ...proof, winnerPublicationHash: event.transactionHash, publicationBlock: event.blockNumber,
+        ...(policy === 'finalized' ? { finalizedBlock: resultBlock, finalizedBlockNumber: block.number } : {}),
       };
     }
     end = start - 1;
   }
-  throw Error('Awaiting the winner publication in the finalized EVM logs.');
+  throw Error('Awaiting the winner publication in the EVM result logs.');
 }
 
 module.exports = { payoutReceipt };

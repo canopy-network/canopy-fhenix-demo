@@ -259,6 +259,12 @@ code,
   font-weight: bold;
   margin-bottom: 4px;
 }
+#status-clock {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  margin: 8px 0 0;
+}
 #message:empty {
   display: none;
 }

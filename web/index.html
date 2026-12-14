@@ -37,13 +37,13 @@
               ><span id="phase">Connecting</span>
             </div>
             <div class="body">
-              <h2 id="title">Connecting to the auction</h2>
+              <h2 id="title" aria-live="polite">Connecting to the auction</h2>
               <p id="instruction">Reading the public testnet and your local Canopy node.</p>
               <div id="controls"></div>
               <details class="signers" open>
                 <summary>Who signs this round?</summary>
                 <p>You play both Alice and Bob. This installation has its own gas wallet and two bidder wallets. They sign locally, and your browser encrypts each bid before submission.</p>
-                <p>Canopy trusts the local relayer to report the finalized EVM winner. The relayer could name either player. You can stake after Arbitrum includes the round. If the round disappears in a chain reorganization and no final winner arrives, Canopy returns each deposit at expiry.</p>
+                <p>Canopy trusts the local relayer to report the EVM winner. The relayer could name either player. You can stake after Arbitrum includes the round. If the round disappears in a chain reorganization and no payout reaches Canopy, Canopy returns each deposit at expiry.</p>
               </details>
               <p id="message" role="status"></p>
             </div>
@@ -124,7 +124,7 @@
             <small>04 / CANOPY</small>
             <h3>Pay or refund</h3>
             <p>
-              A trusted demo relayer reports the finalized winner. Canopy pays out the pot or refunds
+              The relayer waits for a finalized winner by default. For a quick demo, select payout on testnet confirmation. Canopy pays out the pot or refunds
               each deposit if settlement expires.
             </p>
           </article>

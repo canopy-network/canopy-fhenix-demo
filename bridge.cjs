@@ -6,6 +6,7 @@ const { artifact: sharedArtifact, readProgress } = require('./rounds.cjs');
 const { publishWinner } = require('./client.cjs');
 const artifact = require('./artifacts/contracts/SealedBid.sol/SealedBid.json');
 const signer = path.join(__dirname, 'auction-sign');
+const confirmedPayoutMemo = 'Demo payout on EVM confirmation';
 const base64 = hex => Buffer.from(getBytes(hex)).toString('base64');
 
 function sourceKey(chain, address) {
@@ -29,11 +30,12 @@ function canopy(config, source, keyFile) {
     if (!r.ok) throw new Error('Auction RPC ' + r.status);
     return r.json();
   }
-  async function send(type, fields) {
-    const input = JSON.stringify({ type, msg: { source: base64(source), ...fields }, height: String(await height()),
+  async function send(type, fields, memo = '') {
+    const input = JSON.stringify({ type, memo, msg: { source: base64(source), ...fields }, height: String(await height()),
       network: String(config.canopyNetwork), chain: String(config.canopyChain), fee: String(config.fee) });
     // Forward the exact signed JSON. Parsing it in JavaScript would round large uint64 fields.
     const wire = execFileSync(signer, [], { input, env, encoding: 'utf8' });
+    if (memo && JSON.parse(wire).memo !== memo) throw Error('Rebuild the demo signer with npm run setup to record the payout policy.');
     return post('/v1/tx', wire);
   }
   function address() { return execFileSync(signer, ['address'], { env, encoding: 'utf8' }).trim(); }
@@ -88,7 +90,7 @@ function verifyTerms(config, source, round, state) {
   }
 }
 
-async function relayStep({ config, source, contract, provider, ledger, roundId, getClient, onWinnerPublished }) {
+async function relayStep({ config, source, contract, provider, ledger, roundId, getClient, onWinnerPublished, confirmedPayout = false }) {
   const state = await ledger.state();
   if (state && state.status !== 'OPEN') return state.status;
   const height = await ledger.height();
@@ -104,10 +106,11 @@ async function relayStep({ config, source, contract, provider, ledger, roundId, 
   }
   if (state.deposits !== 3) return 'waiting for deposits';
   if (round.winner !== ZeroAddress) {
-    const finalized = await finalizedRound(contract, provider, roundId);
-    if (!finalized || finalized.winner !== round.winner) return 'waiting for result finality';
-    verifyTerms(config, source, finalized, state);
-    await ledger.send('settleAuction', { winner: base64(finalized.winner), finalizedBlock: base64(finalized.blockHash) });
+    const result = confirmedPayout === true ? round : await finalizedRound(contract, provider, roundId);
+    if (!result || result.winner !== round.winner) return 'waiting for result finality';
+    verifyTerms(config, source, result, state);
+    await ledger.send('settleAuction', { winner: base64(result.winner), finalizedBlock: base64(result.blockHash) },
+      confirmedPayout === true ? confirmedPayoutMemo : '');
     return 'submitting winner';
   }
   const progress = await readProgress(contract, roundId);
@@ -149,4 +152,4 @@ async function relay(ctx) {
   }
 }
 
-module.exports = { canopy, confirmedRound, finalizedRound, verifyTerms, relayStep, relay, sourceKey, base64 };
+module.exports = { confirmedPayoutMemo, canopy, confirmedRound, finalizedRound, verifyTerms, relayStep, relay, sourceKey, base64 };

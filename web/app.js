@@ -1,6 +1,8 @@
 const $ = (id) => document.getElementById(id);
 const names = ['Alice', 'Bob'];
 const explorer = 'https://sepolia.arbiscan.io';
+let bidInFlight = null;
+let nextPollAt = 0;
 let current,
   pending = false,
   viewKey = '',
@@ -44,7 +46,7 @@ async function transaction(action, payload, progress) {
     $('message').textContent =
       action === 'create'
         ? 'Round creation sent to Arbitrum Sepolia.'
-        : 'Transaction confirmed.';
+        : action === 'confirm-payout' ? 'Confirmation-based payout selected for this round.' : 'Transaction confirmed.';
   } catch (err) {
     $('message').textContent = err.message;
   } finally {
@@ -69,25 +71,41 @@ function scoreForm(slot, s) {
   const row = element('div', undefined, 'inputrow');
   row.append(input, element('button', 'Encrypt & submit'));
   form.append(label, row);
-  form.onsubmit = (e) => {
+  form.onsubmit = async (e) => {
     e.preventDefault();
-    transaction(
-      'bid',
-      async () => {
-        const { encryptBid } = await import('/crypto/encrypt.js');
-        const encrypted = await encryptBid(input.value, s.players[slot], s.contract);
-        input.value = '';
-        $('message').textContent = 'Submitting ciphertext to Arbitrum Sepolia…';
-        return { slot, contract: s.contract, roundId: s.roundId, ...encrypted };
-      },
-      'Encrypting in this browser and requesting a verifier signature…',
-    );
+    if (bidInFlight || pending) return;
+    const attempt = { slot, round: s.roundId || s.contract, stage: 'encrypting',
+      started: Date.now(), previousHash: s.receipts['bid' + slot] };
+    bidInFlight = attempt;
+    nextPollAt = Math.min(nextPollAt, Date.now() + 3000);
+    const score = input.value;
+    input.value = '';
+    $('message').textContent = '';
+    control(s);
+    try {
+      const { encryptBid } = await import('/crypto/encrypt.js');
+      const encrypted = await encryptBid(score, s.players[slot], s.contract);
+      if (bidInFlight !== attempt) return;
+      attempt.stage = 'sending';
+      if (current) control(current);
+      await api('bid', { slot, contract: s.contract, roundId: s.roundId, ...encrypted });
+    } catch (err) {
+      if (bidInFlight !== attempt) return;
+      bidInFlight = null;
+      $('message').textContent = err.message;
+    }
+    if (!bidInFlight || bidInFlight === attempt) await refresh();
   };
   return form;
 }
 function control(s) {
   const controls = $('controls');
   const done = ['SETTLED', 'REFUNDED', 'EXPIRED', 'FAILED'].includes(s.status);
+  if (bidInFlight && (done || bidInFlight.round !== (s.roundId || s.contract) || s.bids[bidInFlight.slot])) {
+    bidInFlight = null;
+  }
+  const bidHash = bidInFlight && s.receipts['bid' + bidInFlight.slot];
+  const broadcast = bidHash && bidHash !== bidInFlight.previousHash;
   const key = [
     s.contract,
     s.roundId,
@@ -98,7 +116,11 @@ function control(s) {
     s.deposits,
     s.active,
     s.bids.join(),
+    bidInFlight?.stage,
+    broadcast ? bidHash : '',
     s.published,
+    s.publishedWinner,
+    s.confirmedPayout,
     s.winner,
     !s.contract || done ? s.balance : '',
   ].join('/');
@@ -229,28 +251,52 @@ function control(s) {
     );
     return;
   }
+  if (bidInFlight) {
+    const name = names[bidInFlight.slot];
+    if (broadcast) {
+      describe('Bid broadcast', 'Confirming ' + name + '’s bid',
+        'Your encrypted bid has been sent. This panel advances when the auction contract records it.');
+      controls.append(link('View bid on Arbiscan ↗', explorer + '/tx/' + bidHash));
+    } else if (bidInFlight.stage === 'encrypting') {
+      describe('Browser encryption', 'Encrypting ' + name + '’s bid',
+        'Your browser encrypts the score and requests a signed ciphertext handle from Fhenix.');
+    } else {
+      describe('Submitting bid', 'Sending ' + name + '’s encrypted bid',
+        'The local signer checks the bidder’s gas balance and sends the ciphertext to Arbitrum Sepolia.');
+    }
+    showStatusClock(controls);
+    return;
+  }
   if (!s.bids.every(Boolean)) {
     const slot = s.bids[0] ? 1 : 0;
     describe(
       'Private bids',
       'Bid as ' + names[slot],
-      'Enter a whole-number score. A higher score wins the pot. The demo signer sends the encrypted bid from this player’s testnet wallet.',
+      (s.bids[1 - slot] ? names[1 - slot] + '’s bid is sealed. ' : '') +
+        'Enter a whole-number score. A higher score wins the pot.',
     );
     controls.append(scoreForm(slot, s));
     return;
   }
-  if (!s.published)
+  if (!s.published) {
     describe(
       'CoFHE computation',
       'Comparing the sealed bids',
       'Fhenix computes the winner bit. The relayer requests its signed decryption and publishes it on Arbitrum Sepolia.',
     );
-  else
-    describe(
-      'Settlement',
-      'Waiting for the finalized winner',
-      'Once the published result is final on Arbitrum Sepolia, the relayer submits it to Canopy for payout.',
-    );
+  } else if (s.confirmedPayout) {
+    describe('Canopy settlement', 'Paying the published winner',
+      'You selected payout on testnet confirmation. The relayer is settling the 2 test CNPY pot on Canopy.');
+  } else {
+    const result = s.publishedWinner ? s.publishedWinner + ' won the comparison.' : 'The winner is published.';
+    describe('Settlement', 'Waiting for the finalized winner',
+      result + ' Canopy pays automatically once Arbitrum finalizes the result. For a faster demo, you can pay now using the confirmed result. That payout stands even if Arbitrum later reorganizes the block.');
+    if (s.publishedWinner) {
+      controls.append(button('Pay on testnet confirmation', () => transaction('confirm-payout',
+        () => ({ contract: s.contract, roundId: s.roundId }), 'Requesting Canopy payout…')));
+    }
+  }
+  showStatusClock(controls);
 }
 const cnpy = micro => {
   const value = BigInt(micro);
@@ -275,11 +321,12 @@ function renderPayout(s) {
     return line;
   };
   panel.append(element('h3', s.winner + '’s payout'),
+    row('EVM result used', receipt.settlementPolicy === 'confirmed' ? 'Testnet confirmation' : 'Finalized block'),
     row('Before settlement', cnpy(tx.before.microCNPY) + ' CNPY'),
     row('After settlement', cnpy(tx.after.microCNPY) + ' CNPY'),
     row('Pot paid', cnpy(receipt.potMicroCNPY) + ' CNPY'),
     row('Settlement fee · paid by relayer', cnpy(tx.relayerFeeMicroCNPY) + ' CNPY'),
-    link('Winner publication on Arbiscan ↗', explorer + '/tx/' + receipt.winnerPublicationHash),
+    receipt.winnerPublicationHash ? link('Winner publication on Arbiscan ↗', explorer + '/tx/' + receipt.winnerPublicationHash) : element('p', receipt.evmEvidence),
     link('Canopy settlement · block ' + tx.blockHeight + ' ↗', receiptURL),
     element('code', tx.transactionHash, 'hash'));
 }
@@ -321,14 +368,30 @@ function render(s) {
         explorer + '/tx/' + hash,
       ),
     );
-  if (s.finalizedBlock)
-    links.push(link('Finalized result block ↗', explorer + '/block/' + s.finalizedBlock));
+  if (s.resultBlock || s.finalizedBlock)
+    links.push(link('EVM result block ↗', explorer + '/block/' + (s.resultBlock || s.finalizedBlock)));
   $('links').replaceChildren(...links);
   renderPayout(s);
   $('preview-guide').querySelector('a').textContent = 'Go to Round Control · ' + $('title').textContent + ' ↑';
   $('previewButton').disabled = previewing;
   if (s.relayError && !pending) $('message').textContent = 'Relayer retrying · ' + s.relayError;
 }
+function showStatusClock(controls) {
+  const clock = element('p');
+  clock.id = 'status-clock';
+  controls.append(clock);
+  updateStatusClock();
+}
+
+function updateStatusClock() {
+  const clock = $('status-clock');
+  if (!clock) return;
+  const elapsed = bidInFlight ? Math.floor((Date.now() - bidInFlight.started) / 1000) + 's elapsed · ' : '';
+  const seconds = Math.max(0, Math.ceil((nextPollAt - Date.now()) / 1000));
+  clock.textContent = elapsed + (polling || !seconds
+    ? 'Checking round status…' : 'Next status check in ' + seconds + 's');
+}
+
 async function refresh() {
   if (polling) return;
   polling = true;
@@ -346,6 +409,8 @@ async function refresh() {
     $('previewButton').disabled = true;
   } finally {
     polling = false;
+    nextPollAt = Date.now() + (bidInFlight ? 3000 : 6000);
+    updateStatusClock();
   }
 }
 $('preview').onsubmit = async (e) => {
@@ -374,4 +439,7 @@ $('preview').onsubmit = async (e) => {
   }
 };
 refresh();
-setInterval(refresh, 6000);
+setInterval(() => {
+  if (Date.now() >= nextPollAt) refresh();
+  updateStatusClock();
+}, 1000);

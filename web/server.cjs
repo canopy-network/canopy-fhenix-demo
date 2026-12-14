@@ -71,6 +71,7 @@ function context(record = round) {
   return {
     config: cfg,
     source,
+    confirmedPayout: record.confirmedPayout === true,
     provider,
     roundId: record.roundId,
     contract: new Contract(record.address, record.roundId ? sharedArtifact.abi : artifact.abi, operator),
@@ -184,12 +185,15 @@ async function state() {
     active: progress.active,
     winner: escrow?.winner ? roles[recipients.map(base64).indexOf(escrow.winner)] : null,
     published: progress.winner !== ZeroAddress,
+    publishedWinner: progress.winner === ZeroAddress ? null : roles[recipients.map(base64).indexOf(base64(progress.winner))],
+    confirmedPayout: record?.confirmedPayout === true,
     receipts: record?.receipts || {},
     payout: record && fs.existsSync(archivePath(recordId(record), '-receipt'))
       ? JSON.parse(fs.readFileSync(archivePath(recordId(record), '-receipt'))) : null,
     relayMessage,
     relayError,
-    finalizedBlock: escrow?.finalizedBlock
+    finalizedBlock: !record?.confirmedPayout && escrow?.finalizedBlock ? '0x' + Buffer.from(escrow.finalizedBlock, 'base64').toString('hex') : null,
+    resultBlock: escrow?.finalizedBlock
       ? '0x' + Buffer.from(escrow.finalizedBlock, 'base64').toString('hex')
       : null,
   };
@@ -224,11 +228,20 @@ async function createRound(s, previousRound) {
 async function act(action, data) {
   const s = await state();
   if (action === 'create') return createRound(s, data.previousRound);
-  const slot = data.slot;
-  if (!round || data.contract !== round.address || (data.roundId || null) !== (round.roundId || null) || ![0, 1].includes(slot))
+  if (!round || data.contract !== round.address || (data.roundId || null) !== (round.roundId || null))
     throw Error('Refresh to select a current participant.');
   if (s.status !== 'OPEN' || BigInt(s.height) >= BigInt(round.expiry))
     throw Error('Wait for an open Canopy escrow.');
+  if (action === 'confirm-payout') {
+    if (!s.publishedWinner || !s.active || s.deposits !== 3 || !s.bids.every(Boolean))
+      throw Error('Wait for the auction contract to publish the winner.');
+    round.confirmedPayout = true;
+    save();
+    await tick();
+    return;
+  }
+  const slot = data.slot;
+  if (![0, 1].includes(slot)) throw Error('Select a current participant.');
   const { source, contract, ledger: escrowLedger } = context();
   const [confirmed, escrow] = await Promise.all([
     confirmedRound(contract, provider, round.roundId), escrowLedger.state(),
@@ -326,7 +339,7 @@ http
       const receiptRoute = /^\/api\/receipts\/(0x[a-fA-F0-9]{40})$/.exec(url);
       if (req.method === 'GET' && receiptRoute) return json(res, 200, await readReceipt(receiptRoute[1]));
       if (req.method === 'GET' && url === '/api/state') return json(res, 200, await state());
-      if (req.method === 'POST' && ['/api/create', '/api/join', '/api/bid'].includes(url)) {
+      if (req.method === 'POST' && ['/api/create', '/api/join', '/api/bid', '/api/confirm-payout'].includes(url)) {
         if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json')
           return json(res, 403, { error: 'Use the demo interface.' });
         let body = '';

@@ -40,7 +40,7 @@ func run() error {
 		return nil
 	}
 	var r struct {
-		Type                        string
+		Type, Memo                  string
 		Msg                         json.RawMessage
 		Height, Fee, Network, Chain uint64 `json:",string"`
 	}
@@ -66,12 +66,12 @@ func run() error {
 		return e
 	}
 	now := uint64(time.Now().UnixMicro())
-	signBytes, e := crypto.GetSignBytes(r.Type, a, now, r.Height, r.Fee, "", r.Network, r.Chain)
+	signBytes, e := crypto.GetSignBytes(r.Type, a, now, r.Height, r.Fee, r.Memo, r.Network, r.Chain)
 	if e != nil {
 		return e
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{
-		"type": r.Type, "msgTypeUrl": a.TypeUrl, "msgBytes": hex.EncodeToString(a.Value),
+		"type": r.Type, "memo": r.Memo, "msgTypeUrl": a.TypeUrl, "msgBytes": hex.EncodeToString(a.Value),
 		"time": now, "createdHeight": r.Height, "fee": r.Fee, "networkID": r.Network, "chainID": r.Chain,
 		"signature": map[string]string{"publicKey": hex.EncodeToString(pub), "signature": hex.EncodeToString(key.Sign(signBytes))},
 	})
