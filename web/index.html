@@ -31,7 +31,7 @@
       </section>
       <div class="layout">
         <div class="left">
-          <section class="card action">
+          <section class="card action" id="round-control" aria-labelledby="title" tabindex="-1">
             <div class="band">
               <span class="mini"><i class="dot"></i> ROUND CONTROL</span
               ><span id="phase">Connecting</span>
@@ -51,10 +51,9 @@
           <section class="card lab">
             <div class="body">
               <span class="mini">BROWSER ENCRYPTION</span>
-              <h2>Try a private bid</h2>
+              <h2>Preview bid encryption</h2>
               <p>
-                Enter a test score to see what Fhenix verifies. This preview uses live CoFHE and costs no
-                gas. It won’t enter you in the round.
+                Practice with a test score for free. To place a bid that counts, use <strong>Encrypt &amp; submit</strong> in Round Control after both players lock their stakes.
               </p>
               <form id="preview">
                 <label for="sample">Test score</label>
@@ -71,6 +70,7 @@
                 </div>
               </form>
               <div id="proof" role="status"></div>
+              <p id="preview-guide" hidden><a href="#round-control">Go to Round Control ↑</a></p>
             </div>
           </section>
         </div>

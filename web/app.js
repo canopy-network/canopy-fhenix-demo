@@ -181,7 +181,7 @@ function control(s) {
     describe(
       'EVM finality',
       'Opening the escrow',
-      'The relayer is waiting for your round opening to finalize on Arbitrum Sepolia. You can try browser encryption while you wait.',
+      'Wait for Arbitrum Sepolia to finalize the round. This can take several minutes. This panel updates automatically and will prompt you to lock Alice’s stake.',
     );
     return;
   }
@@ -309,6 +309,7 @@ function render(s) {
     links.push(link('Finalized result block ↗', explorer + '/block/' + s.finalizedBlock));
   $('links').replaceChildren(...links);
   renderPayout(s);
+  $('preview-guide').querySelector('a').textContent = 'Go to Round Control · ' + $('title').textContent + ' ↑';
   $('previewButton').disabled = previewing;
   if (s.relayError && !pending) $('message').textContent = 'Relayer retrying · ' + s.relayError;
 }
@@ -323,6 +324,7 @@ async function refresh() {
     viewKey = '';
     $('phase').textContent = 'Connection issue';
     $('title').textContent = 'Network connection interrupted';
+    $('preview-guide').querySelector('a').textContent = 'Go to Round Control · Connection status ↑';
     $('instruction').textContent = err.message + ' · Retrying automatically.';
     $('controls').replaceChildren();
     $('previewButton').disabled = true;
@@ -336,16 +338,18 @@ $('preview').onsubmit = async (e) => {
   const { players, previewContract } = current;
   previewing = true;
   $('previewButton').disabled = true;
+  $('preview-guide').hidden = true;
   $('proof').textContent = 'Encrypting locally and contacting the Fhenix verifier…';
   try {
     const { encryptBid } = await import('/crypto/encrypt.js');
     const result = await encryptBid($('sample').value, players[0], previewContract);
     $('sample').value = '';
     $('proof').replaceChildren(
-      element('small', 'Verified ciphertext handle'),
+      element('small', 'Practice score encrypted'),
       element('code', result.handle, 'hash'),
-      element('span', 'Preview only · No EVM transaction sent.'),
+      element('span', 'This handle is your preview result. You can leave it here. Your live bid is a separate submission in Round Control.'),
     );
+    $('preview-guide').hidden = false;
   } catch (err) {
     $('proof').textContent = 'Encryption failed · ' + err.message;
   } finally {

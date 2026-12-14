@@ -24,7 +24,7 @@ Open **http://127.0.0.1:4173**. Both services run on your machine. Setup fetches
 
 ## Try a round
 
-1. **Preview encryption for free.** Enter a score under **Try a private bid**. The browser downloads Fhenix’s public key and proof parameters, encrypts your score and obtains a verifier-signed handle. A preview sends no transaction.
+1. **Preview encryption for free.** Enter a score under **Preview bid encryption**. The browser downloads Fhenix’s public key and proof parameters, encrypts your score and obtains a verifier-signed handle. A preview sends no transaction. Follow the link back to **Round Control**. After both stakes lock, use **Encrypt & submit** there for each player.
 2. **Fund your instance.** Copy the gas wallet shown in your interface and send it 0.003 **Arbitrum Sepolia test ETH** (chain ID 421614). This starting budget covers round creation and sponsors the two test bidders. The Canopy genesis already funds the demo players with local test CNPY. [Testnet faucet](https://www.alchemy.com/faucets/arbitrum-sepolia)
 3. **Create and lock.** Select **Create round**. Your wallet calls the existing contract and receives a unique round ID. Wait for the round creation transaction to finalize. Lock 1 test CNPY as Alice and then as Bob.
 4. **Bid and compare.** Try Alice at 19 and Bob at 27. The EVM receives a ciphertext handle and proof for each bid. Only the comparison bit receives permission for public decryption. Wallet addresses, escrow terms and transaction timing are public.

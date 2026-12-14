@@ -421,3 +421,6 @@ footer span {
 #payout h3 { margin: 0 0 8px; font-size: 16px; }
 #payout .hash { margin-top: 4px; font-size: 11px; }
 #payout p { color: inherit; }
+
+#round-control { scroll-margin-top: 16px; }
+.body #preview-guide { margin: 12px 0 0; }
