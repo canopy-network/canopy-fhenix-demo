@@ -140,6 +140,13 @@ async function checkChain() {
   await verifySharedCode(provider, sharedAddress);
   chainChecked = Date.now();
 }
+async function openingProgress(record) {
+  const hash = record.receipts.creation || record.receipts.deployment;
+  const [receipt, finalized] = await Promise.all([
+    provider.getTransactionReceipt(hash), provider.getBlock('finalized'),
+  ]);
+  return { includedBlock: receipt?.blockNumber ?? null, finalizedThrough: finalized?.number ?? null };
+}
 async function state() {
   const record = round;
   const ctx = record && context(record);
@@ -171,6 +178,7 @@ async function state() {
     sharedContract: sharedAddress,
     previewContract: record?.address || sharedAddress,
     expiry: record?.expiry || null,
+    opening: record && !status ? await openingProgress(record) : null,
     status,
     deposits: escrow?.deposits || 0,
     bids: progress.submitted,

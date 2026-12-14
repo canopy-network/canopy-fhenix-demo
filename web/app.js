@@ -93,6 +93,8 @@ function control(s) {
     s.roundId,
     s.funded,
     s.status,
+    s.opening?.includedBlock,
+    s.opening?.finalizedThrough,
     s.deposits,
     s.active,
     s.bids.join(),
@@ -178,11 +180,24 @@ function control(s) {
     return;
   }
   if (!s.status) {
-    describe(
-      'EVM finality',
-      'Opening the escrow',
-      'Wait for Arbitrum Sepolia to finalize the round. This can take several minutes. This panel updates automatically and will prompt you to lock Alice’s stake.',
-    );
+    const { includedBlock, finalizedThrough } = s.opening || {};
+    if (includedBlock == null) {
+      describe('Round creation', 'Waiting for Arbitrum Sepolia',
+        'Your round transaction has been sent. Alice can lock her stake once the transaction is finalized and Canopy opens the escrow.');
+    } else if (finalizedThrough == null || finalizedThrough < includedBlock) {
+      const checkpoint = finalizedThrough == null ? '' : ' Arbitrum has finalized through block ' + finalizedThrough.toLocaleString() + '.';
+      describe('EVM finality', 'Waiting for round finality',
+        'Your round was included in Arbitrum block ' + includedBlock.toLocaleString() + '.' + checkpoint +
+        ' Alice’s button unlocks automatically when Canopy opens the escrow.');
+    } else {
+      describe('Canopy escrow', 'Opening the escrow on Canopy',
+        'Arbitrum finalized your round. Alice’s button unlocks when the escrow is confirmed on your local Canopy chain.');
+    }
+    const next = element('button', 'Lock 1 CNPY as Alice');
+    next.type = 'button';
+    next.disabled = true;
+    next.setAttribute('aria-describedby', 'instruction');
+    controls.append(next);
     return;
   }
   if (s.deposits !== 3) {
