@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const { createHash } = require('node:crypto');
 const { setTimeout: sleep } = require('node:timers/promises');
 const {
   Wallet,
@@ -321,6 +322,14 @@ const mime = {
   '.wasm': 'application/wasm',
   '.svg': 'image/svg+xml',
 };
+function uiRevision() {
+  const hash = createHash('sha256');
+  for (const file of ['index.html', 'app.js', 'style.css']) {
+    hash.update(fs.readFileSync(path.join(__dirname, file)));
+  }
+  return hash.digest('hex');
+}
+
 const json = (res, code, body) => {
   res.writeHead(code, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
@@ -338,7 +347,7 @@ http
     try {
       const receiptRoute = /^\/api\/receipts\/(0x[a-fA-F0-9]{40})$/.exec(url);
       if (req.method === 'GET' && receiptRoute) return json(res, 200, await readReceipt(receiptRoute[1]));
-      if (req.method === 'GET' && url === '/api/state') return json(res, 200, await state());
+      if (req.method === 'GET' && url === '/api/state') return json(res, 200, { ...await state(), uiRevision: uiRevision() });
       if (req.method === 'POST' && ['/api/create', '/api/join', '/api/bid', '/api/confirm-payout'].includes(url)) {
         if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json')
           return json(res, 403, { error: 'Use the demo interface.' });
@@ -360,6 +369,10 @@ http
         target = path.join(root, '.cache/web-assets', url.slice(8));
       if (!target || !fs.existsSync(target)) return json(res, 404, {});
       res.setHeader('Content-Type', mime[path.extname(target)]);
+      if (url === '/') {
+        const html = fs.readFileSync(target, 'utf8');
+        return res.end(html.replace('__UI_REVISION__', uiRevision()));
+      }
       fs.createReadStream(target).pipe(res);
     } catch (err) {
       json(res, 400, { error: err.shortMessage || err.message });

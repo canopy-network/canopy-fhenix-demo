@@ -30,7 +30,7 @@ function link(label, href, className) {
 async function api(action, body) {
   const options = body
     ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-    : {};
+    : { signal: AbortSignal.timeout(15000) };
   const response = await fetch('/api/' + action, options);
   const result = await response.json();
   if (!response.ok) throw Error(result.error || 'Request failed.');
@@ -396,20 +396,28 @@ async function refresh() {
   if (polling) return;
   polling = true;
   try {
-    current = await api('state');
+    const state = await api('state');
+    const hasDraft = Array.from(document.querySelectorAll('input')).some(input => input.value !== '');
+    if (state.uiRevision && state.uiRevision !== document.documentElement.dataset.uiRevision &&
+        !pending && !bidInFlight && !previewing && !hasDraft) {
+      location.reload();
+      return;
+    }
+    current = state;
+    $('connection').hidden = true;
     render(current);
   } catch (err) {
-    current = null;
-    viewKey = '';
-    $('phase').textContent = 'Connection issue';
-    $('title').textContent = 'Network connection interrupted';
-    $('preview-guide').querySelector('a').textContent = 'Go to Round Control · Connection status ↑';
-    $('instruction').textContent = err.message + ' · Retrying automatically.';
-    $('controls').replaceChildren();
-    $('previewButton').disabled = true;
+    $('connection').textContent = 'Connection interrupted. Retrying automatically.';
+    $('connection').hidden = false;
+    if (!current) {
+      $('phase').textContent = 'Connection issue';
+      $('title').textContent = 'Waiting for the demo server';
+      $('instruction').textContent = err.message;
+      $('previewButton').disabled = true;
+    }
   } finally {
     polling = false;
-    nextPollAt = Date.now() + (bidInFlight ? 3000 : 6000);
+    nextPollAt = Date.now() + (bidInFlight || current?.status === 'OPEN' ? 3000 : 6000);
     updateStatusClock();
   }
 }
@@ -438,6 +446,13 @@ $('preview').onsubmit = async (e) => {
     $('previewButton').disabled = !current;
   }
 };
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refresh();
+});
+window.addEventListener('online', refresh);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) refresh();
+});
 refresh();
 setInterval(() => {
   if (Date.now() >= nextPollAt) refresh();
